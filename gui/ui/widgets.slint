@@ -1,0 +1,284 @@
+// ManxMonitor's drawn widgets: LED meters, glowing line charts, the process
+// table and the panels they sit in. Everything is Slint primitives
+// (Rectangles and Paths), so it looks the same on Linux, macOS and Windows.
+
+import { ListView } from "std-widgets.slint";
+import { Theme } from "@glowingcat/theme.slint";
+import { MonitorColors } from "colors.slint";
+
+// A rounded panel that holds one part of the page.
+export component Panel inherits Rectangle {
+    background: MonitorColors.panel;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: MonitorColors.panel-border;
+    @children
+}
+
+// The dark "display" strip at the top of a panel: a title on the left and a
+// value on the right, in the scheme's LED color.
+export component LedHeader inherits Rectangle {
+    in property <string> title;
+    in property <string> value;
+    in property <color> tone: MonitorColors.c-led-text;
+    height: 2.1rem;
+    background: MonitorColors.led-header-bg;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: #ffffff12;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        Text {
+            text: root.title;
+            color: root.tone;
+            font-weight: 800;
+            font-size: 1.15rem;
+            letter-spacing: 1.5px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Text {
+            text: root.value;
+            color: root.tone;
+            font-weight: 800;
+            font-size: 1.15rem;
+            letter-spacing: 1.5px;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// A vertical bar of LED segments that light from the bottom up. The lit
+// segments blend from `low-color` (bottom) to `high-color` (top); unlit ones
+// show as a dim ghost of the same color. `available: false` leaves all dark.
+export component LedMeter inherits Rectangle {
+    in property <float> value: 0; // 0 to 1
+    in property <int> segments: 22;
+    in property <color> low-color: MonitorColors.c-cpu;
+    in property <color> high-color: MonitorColors.c-cpu-hot;
+    in property <bool> available: true;
+    VerticalLayout {
+        spacing: 2px;
+        for i in root.segments: Rectangle {
+            property <int> from-bottom: root.segments - 1 - i;
+            property <bool> lit: root.available && from-bottom < root.value * root.segments;
+            property <color> tint: root.low-color.mix(root.high-color, from-bottom / (root.segments - 1));
+            background: lit ? tint : tint.with-alpha(0.13);
+            border-radius: 1px;
+        }
+    }
+}
+
+// The same, lying down: lights from the left.
+export component LedBar inherits Rectangle {
+    in property <float> value: 0; // 0 to 1
+    in property <int> segments: 26;
+    in property <color> tone: MonitorColors.c-cpu;
+    HorizontalLayout {
+        spacing: 2px;
+        for i in root.segments: Rectangle {
+            property <bool> lit: i < root.value * root.segments;
+            background: lit ? root.tone : root.tone.with-alpha(0.14);
+            border-radius: 1px;
+        }
+    }
+}
+
+// One line on a chart, drawn with a glow: the filled area under it, two wide
+// translucent strokes, then the sharp line on top. The paths come from
+// manxmonitor_core::chart in a 1000 x 100 box.
+export component Series inherits Rectangle {
+    in property <string> line;
+    in property <string> area;
+    in property <color> tone;
+    in property <bool> fill: true;
+    in property <bool> glow: true;
+    if root.fill: Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 1000;
+        viewbox-height: 100;
+        commands: root.area;
+        fill: @linear-gradient(180deg, root.tone.with-alpha(0.38) 0%, root.tone.with-alpha(0.02) 100%);
+    }
+    if root.glow: Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 1000;
+        viewbox-height: 100;
+        commands: root.line;
+        stroke: root.tone.with-alpha(0.10);
+        stroke-width: 10px;
+        stroke-line-join: round;
+        stroke-line-cap: round;
+    }
+    if root.glow: Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 1000;
+        viewbox-height: 100;
+        commands: root.line;
+        stroke: root.tone.with-alpha(0.25);
+        stroke-width: 5px;
+        stroke-line-join: round;
+        stroke-line-cap: round;
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 1000;
+        viewbox-height: 100;
+        commands: root.line;
+        stroke: root.tone;
+        stroke-width: 1.6px;
+        stroke-line-join: round;
+        stroke-line-cap: round;
+    }
+}
+
+// The frame of a chart: background, grid and axis labels. The series go
+// inside it (as children) and fill it.
+export component ChartFrame inherits Rectangle {
+    in property <color> accent: MonitorColors.c-cpu;
+    in property <string> left-top;
+    in property <string> left-mid;
+    in property <string> left-bottom;
+    in property <string> right-top;
+    in property <string> right-mid;
+    in property <string> right-bottom;
+    in property <int> rows: 4;
+    in property <int> cols: 12;
+    background: MonitorColors.chart-bg;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: root.accent.with-alpha(0.75);
+    clip: true;
+
+    for r in root.rows - 1: Rectangle {
+        y: (r + 1) * root.height / root.rows;
+        width: root.width;
+        height: 1px;
+        background: MonitorColors.grid;
+    }
+    for c in root.cols - 1: Rectangle {
+        x: (c + 1) * root.width / root.cols;
+        width: 1px;
+        height: root.height;
+        background: MonitorColors.grid;
+    }
+
+    @children
+
+    Text { x: 5px; y: 2px; text: root.left-top; color: root.accent; font-size: 0.8rem; }
+    Text { x: 5px; y: (root.height - self.height) / 2; text: root.left-mid; color: root.accent; font-size: 0.8rem; }
+    Text { x: 5px; y: root.height - self.height - 2px; text: root.left-bottom; color: root.accent; font-size: 0.8rem; }
+    Text { x: root.width - self.width - 5px; y: 2px; text: root.right-top; color: MonitorColors.c-temp; font-size: 0.8rem; }
+    Text { x: root.width - self.width - 5px; y: (root.height - self.height) / 2; text: root.right-mid; color: MonitorColors.c-temp; font-size: 0.8rem; }
+    Text { x: root.width - self.width - 5px; y: root.height - self.height - 2px; text: root.right-bottom; color: MonitorColors.c-temp; font-size: 0.8rem; }
+}
+
+// One process in the table. The numbers are already formatted.
+export struct ProcessRow {
+    pid: string,
+    name: string,
+    cpu: string,
+    memory: string,
+    heat: float, // 0 to 1: how busy compared with the busiest row
+}
+
+// The busiest processes: PID, name, CPU and memory, with a tint that grows
+// with the CPU use.
+export component ProcessTable inherits Rectangle {
+    in property <[ProcessRow]> rows;
+    in property <color> accent: MonitorColors.c-cpu;
+    VerticalLayout {
+        spacing: 2px;
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 6px;
+            height: 1.6rem;
+            Text { text: "PID"; width: 4.2rem; horizontal-alignment: right; color: Theme.muted-text; font-size: 0.85rem; vertical-alignment: center; }
+            Text { text: "Name"; horizontal-stretch: 1; color: Theme.muted-text; font-size: 0.85rem; vertical-alignment: center; }
+            Text { text: "CPU"; width: 4rem; horizontal-alignment: right; color: Theme.muted-text; font-size: 0.85rem; vertical-alignment: center; }
+            Text { text: "Memory"; width: 5.2rem; horizontal-alignment: right; color: Theme.muted-text; font-size: 0.85rem; vertical-alignment: center; }
+        }
+        ListView {
+            for row in root.rows: Rectangle {
+                height: 1.7rem;
+                border-radius: 3px;
+                background: root.accent.with-alpha(row.heat * 0.30);
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 6px;
+                    Text { text: row.pid; width: 4.2rem; horizontal-alignment: right; color: Theme.text; font-size: 0.95rem; vertical-alignment: center; }
+                    Text { text: row.name; horizontal-stretch: 1; color: Theme.text; font-size: 0.95rem; vertical-alignment: center; overflow: elide; }
+                    Text { text: row.cpu; width: 4rem; horizontal-alignment: right; color: root.accent; font-size: 0.95rem; vertical-alignment: center; }
+                    Text { text: row.memory; width: 5.2rem; horizontal-alignment: right; color: Theme.text; font-size: 0.95rem; vertical-alignment: center; }
+                }
+            }
+        }
+    }
+}
+
+// One of the small cards along the bottom: a title and value, a detail line
+// and a horizontal LED bar.
+export struct CardInfo {
+    title: string,
+    value: string,
+    detail: string,
+    fraction: float,
+    kind: int, // 0 network, 1 disk, 2 swap, 3 processes
+}
+
+export component SmallCard inherits Rectangle {
+    in property <CardInfo> info;
+    property <color> tint: info.kind == 0 ? MonitorColors.c-network
+        : info.kind == 1 ? MonitorColors.c-disk
+        : info.kind == 2 ? MonitorColors.c-swap
+        : MonitorColors.c-temp;
+    background: root.tint.with-alpha(0.07);
+    border-radius: 9px;
+    border-width: 1px;
+    border-color: root.tint.with-alpha(0.6);
+    VerticalLayout {
+        padding: 10px;
+        spacing: 4px;
+        HorizontalLayout {
+            Text { text: root.info.title; color: Theme.text; font-size: 1.05rem; overflow: elide; vertical-alignment: center; }
+            Rectangle { horizontal-stretch: 1; }
+            Text { text: root.info.value; color: root.tint; font-size: 1.05rem; font-weight: 700; vertical-alignment: center; }
+        }
+        Text { text: root.info.detail; color: Theme.muted-text; font-size: 0.8rem; overflow: elide; }
+        LedBar { value: root.info.fraction; tone: root.tint; min-height: 12px; vertical-stretch: 1; }
+    }
+}
+
+// An item in the sidebar. Items that are not built yet are dimmed and
+// ignore clicks.
+export component SideItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected: false;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 2.5rem;
+    border-radius: 8px;
+    background: root.selected ? MonitorColors.c-cpu.with-alpha(0.20)
+        : (area.has-hover && root.enabled ? #ffffff10 : transparent);
+    Text {
+        x: 14px;
+        text: root.text;
+        color: root.enabled ? Theme.text : Theme.muted-text;
+        font-weight: root.selected ? 700 : 400;
+        vertical-alignment: center;
+    }
+    area := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}

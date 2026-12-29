@@ -1,0 +1,524 @@
+// ManxMonitor main window (Slint): the Summary page and the shared Glowing Cat
+// dialogs (About, Splash, License Key, Settings) from GlowingCatRustKit.
+
+import { Button, ComboBox, HorizontalBox, Palette } from "std-widgets.slint";
+import { Theme, Hyperlink, DialogScrim, ClipField } from "@glowingcat/theme.slint";
+import { AboutDialog, SplashDialog, LicenseDialog, SettingsDialog } from "@glowingcat/dialogs.slint";
+import { MonitorColors } from "colors.slint";
+import {
+    Panel, LedHeader, LedMeter, Series, ChartFrame, ProcessRow, ProcessTable,
+    CardInfo, SmallCard, SideItem,
+} from "widgets.slint";
+
+// Re-exported so Rust can set the kit's Theme and our colors.
+export { Theme, MonitorColors, ProcessRow, CardInfo }
+
+// Everything the Summary page shows besides the two lists. Rust fills it in
+// once per update (see monitor.rs); the strings are already formatted and the
+// chart paths are in the 1000 x 100 box of manxmonitor_core::chart.
+export struct Summary {
+    // The LED meters.
+    led-title: string,
+    cpu-fraction: float,
+    cpu-text: string,
+    mem-fraction: float,
+    mem-text: string,
+    swap-fraction: float,
+    swap-text: string,
+    temp-fraction: float,
+    temp-available: bool,
+    temp-text: string,
+    // CPU overview chart.
+    overview-value: string,
+    cpu-line: string,
+    cpu-area: string,
+    temp-line: string,
+    overview-footer: string,
+    // Process table header.
+    top-title: string,
+    // Memory chart.
+    mem-value: string,
+    mem-percent: string,
+    mem-line: string,
+    mem-area: string,
+    mem-axis-top: string,
+    mem-axis-mid: string,
+    mem-footer-left: string,
+    mem-footer-right: string,
+    // The line at the bottom of the window.
+    status: string,
+}
+
+// One color scheme in the Colors menu: its name and three sample colors.
+export struct SchemeInfo {
+    name: string,
+    a: color,
+    b: color,
+    c: color,
+}
+
+export component MainWindow inherits Window {
+    title: "ManxMonitor";
+    preferred-width: 1280px;
+    preferred-height: 820px;
+    min-width: 1040px;
+    min-height: 680px;
+    icon: root.window-icon;
+    background: Theme.window-bg;
+
+    // Theme and font-size plumbing, as in the other Glowing Cat apps: Rust sets
+    // `theme-dark` and `base-font-size`; the kit's Theme and the built-in
+    // Palette follow, so custom surfaces and std-widgets stay in step.
+    in property <bool> theme-dark: true;
+    in property <length> base-font-size: 15px;
+    default-font-size: root.base-font-size;
+    init => {
+        Theme.dark = root.theme-dark;
+        Palette.color-scheme = root.theme-dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    changed theme-dark => {
+        Theme.dark = root.theme-dark;
+        Palette.color-scheme = root.theme-dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // ---- What the page shows --------------------------------------------
+    in property <Summary> summary;
+    in property <[ProcessRow]> processes: [];
+    in property <[CardInfo]> cards: [];
+    in property <[SchemeInfo]> schemes: [];
+    in property <int> scheme-index: 0;
+    callback scheme-selected(int);
+
+    // ---- Dialog state ----------------------------------------------------
+    in property <image> app-icon; // 256 px icon for the dialogs and the sidebar
+    in property <image> window-icon;
+    in property <string> app-version;
+    in property <bool> show-about: false;
+    in property <bool> about-licensed: false;
+    in property <bool> show-splash: false;
+    in property <bool> show-license: false;
+    in-out property <string> license-email;
+    in-out property <string> license-key;
+    in property <bool> license-valid: false;
+    in property <string> license-msg;
+    in property <bool> show-settings: false;
+    // 0 Light, 1 Dark.
+    in-out property <int> settings-theme-index: 1;
+    // 0 System, 1 Small, 2 Medium, 3 Large.
+    in-out property <int> settings-font-index: 0;
+    // Index into the update intervals and the process counts (see app.rs).
+    in-out property <int> settings-interval-index: 0;
+    in-out property <int> settings-top-index: 2;
+
+    // True where the Slint menu bar is used (Windows and Linux). On macOS the
+    // native menu bar is built with muda from Rust (menu_macos.rs).
+    in property <bool> use-slint-menubar: false;
+
+    // Edit-menu routing to the focused text field (see the kit's ClipField).
+    property <int> edit-op: 0;
+    property <int> edit-serial: 0;
+    in-out property <int> license-key-cursor-serial: 0;
+
+    callback open-settings();
+    callback open-license();
+    callback open-about();
+    callback quit();
+    callback open-url(string);
+    callback about-ok();
+    callback splash-dismiss();
+    callback license-cancel();
+    callback license-key-edited();
+    callback license-save();
+    callback settings-cancel();
+    callback settings-save();
+    callback theme-changed(int);
+    callback font-size-changed(int);
+
+    callback edit-cut();
+    callback edit-copy();
+    callback edit-paste();
+    callback edit-select-all();
+    edit-cut => { root.edit-op = 1; root.edit-serial += 1; }
+    edit-copy => { root.edit-op = 2; root.edit-serial += 1; }
+    edit-paste => { root.edit-op = 3; root.edit-serial += 1; }
+    edit-select-all => { root.edit-op = 4; root.edit-serial += 1; }
+
+    if root.use-slint-menubar: MenuBar {
+        Menu {
+            title: "ManxMonitor";
+            MenuItem { title: "About ManxMonitor"; activated => { root.open-about(); } }
+            MenuItem { title: "Settings…"; activated => { root.open-settings(); } }
+            MenuItem { title: "Quit"; activated => { root.quit(); } }
+        }
+        Menu {
+            title: "Edit";
+            MenuItem { title: "Cut"; activated => { root.edit-cut(); } }
+            MenuItem { title: "Copy"; activated => { root.edit-copy(); } }
+            MenuItem { title: "Paste"; activated => { root.edit-paste(); } }
+            MenuItem { title: "Select All"; activated => { root.edit-select-all(); } }
+        }
+        Menu {
+            title: "Help";
+            MenuItem { title: "License Key…"; activated => { root.open-license(); } }
+        }
+    }
+
+    HorizontalLayout {
+        // ---- Sidebar -------------------------------------------------------
+        Rectangle {
+            width: 13.5rem;
+            background: MonitorColors.sidebar-bg;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 4px;
+                Text {
+                    text: "ManxMonitor";
+                    color: Theme.text;
+                    font-size: 1.1rem;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+                Rectangle { height: 8px; }
+                SideItem { text: "Summary"; selected: true; }
+                SideItem { text: "Performance"; enabled: false; }
+                SideItem { text: "Processes"; enabled: false; }
+                SideItem { text: "System Info"; enabled: false; }
+                SideItem { text: "Disks"; enabled: false; }
+                SideItem { text: "Network"; enabled: false; }
+                Rectangle { vertical-stretch: 1; }
+                Image {
+                    source: root.app-icon;
+                    image-fit: contain;
+                    min-height: 4rem;
+                    max-height: 9rem;
+                    vertical-stretch: 0;
+                }
+                Rectangle { height: 8px; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Button {
+                        text: "Settings";
+                        horizontal-stretch: 1;
+                        clicked => { root.open-settings(); }
+                    }
+                    // The Colors button and, above it, the list of color schemes.
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        Button {
+                            text: "Colors";
+                            width: 100%;
+                            height: 100%;
+                            clicked => { colors-popup.show(); }
+                        }
+                        colors-popup := PopupWindow {
+                            x: 0;
+                            y: -self.height - 4px;
+                            width: 15rem;
+                            height: root.schemes.length * 2.4rem + 12px;
+                            Rectangle {
+                                background: Theme.card-bg;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                border-radius: 8px;
+                                VerticalLayout {
+                                    padding: 6px;
+                                    for scheme[i] in root.schemes: Rectangle {
+                                        height: 2.4rem;
+                                        border-radius: 6px;
+                                        background: i == root.scheme-index ? MonitorColors.c-cpu.with-alpha(0.22)
+                                            : (item.has-hover ? #ffffff14 : transparent);
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 8px;
+                                            spacing: 6px;
+                                            Text {
+                                                text: scheme.name;
+                                                color: Theme.text;
+                                                vertical-alignment: center;
+                                                horizontal-stretch: 1;
+                                            }
+                                            Rectangle { width: 14px; height: 14px; y: (parent.height - self.height) / 2; border-radius: 7px; background: scheme.a; }
+                                            Rectangle { width: 14px; height: 14px; y: (parent.height - self.height) / 2; border-radius: 7px; background: scheme.b; }
+                                            Rectangle { width: 14px; height: 14px; y: (parent.height - self.height) / 2; border-radius: 7px; background: scheme.c; }
+                                        }
+                                        item := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.scheme-selected(i);
+                                                colors-popup.close();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle { width: 1px; background: MonitorColors.separator; }
+
+        // ---- The Summary page ---------------------------------------------
+        VerticalLayout {
+            horizontal-stretch: 1;
+            padding: 14px;
+            spacing: 12px;
+
+            Text {
+                text: "Summary";
+                color: Theme.text;
+                font-size: 2rem;
+                height: 2.6rem;
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+                vertical-stretch: 5;
+
+                // LED meters
+                Panel {
+                    width: 19rem;
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 8px;
+                        LedHeader { title: root.summary.led-title; value: ""; }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            vertical-stretch: 1;
+                            for meter[k] in [0, 1, 2, 3]: VerticalLayout {
+                                spacing: 4px;
+                                Text {
+                                    text: k == 0 ? "CPU" : k == 1 ? "Memory" : k == 2 ? "Swap" : "Temp";
+                                    color: k == 0 ? MonitorColors.c-cpu : k == 1 ? MonitorColors.c-memory
+                                        : k == 2 ? MonitorColors.c-swap : MonitorColors.c-temp;
+                                    font-size: 0.8rem;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                }
+                                LedMeter {
+                                    vertical-stretch: 1;
+                                    value: k == 0 ? root.summary.cpu-fraction : k == 1 ? root.summary.mem-fraction
+                                        : k == 2 ? root.summary.swap-fraction : root.summary.temp-fraction;
+                                    low-color: k == 0 ? MonitorColors.c-cpu : k == 1 ? MonitorColors.c-memory
+                                        : k == 2 ? MonitorColors.c-swap : MonitorColors.c-temp;
+                                    high-color: k == 0 ? MonitorColors.c-cpu-hot : k == 1 ? MonitorColors.c-memory.brighter(0.5)
+                                        : k == 2 ? MonitorColors.c-swap.brighter(0.5) : #ff3b30;
+                                    available: k != 3 || root.summary.temp-available;
+                                }
+                                Text {
+                                    text: k == 0 ? root.summary.cpu-text : k == 1 ? root.summary.mem-text
+                                        : k == 2 ? root.summary.swap-text : root.summary.temp-text;
+                                    color: k == 0 ? MonitorColors.c-cpu : k == 1 ? MonitorColors.c-memory
+                                        : k == 2 ? MonitorColors.c-swap : MonitorColors.c-temp;
+                                    font-size: 0.85rem;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // CPU overview
+                Panel {
+                    horizontal-stretch: 3;
+                    min-width: 22rem;
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 6px;
+                        LedHeader { title: "CPU OVERVIEW"; value: root.summary.overview-value; }
+                        HorizontalLayout {
+                            spacing: 18px;
+                            Text { text: "Utilization"; color: MonitorColors.c-cpu; font-size: 0.85rem; }
+                            Text { text: "Temperature"; color: MonitorColors.c-temp; font-size: 0.85rem; }
+                        }
+                        ChartFrame {
+                            vertical-stretch: 1;
+                            accent: MonitorColors.c-cpu;
+                            left-top: "100%";
+                            left-mid: "50%";
+                            left-bottom: "0%";
+                            right-top: "110°";
+                            right-mid: "55°";
+                            right-bottom: "0°";
+                            Series {
+                                width: 100%;
+                                height: 100%;
+                                line: root.summary.cpu-line;
+                                area: root.summary.cpu-area;
+                                tone: MonitorColors.c-cpu;
+                            }
+                            Series {
+                                width: 100%;
+                                height: 100%;
+                                line: root.summary.temp-line;
+                                tone: MonitorColors.c-temp;
+                                fill: false;
+                            }
+                        }
+                        Text {
+                            text: root.summary.overview-footer;
+                            color: Theme.muted-text;
+                            font-size: 0.8rem;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                // Busiest processes
+                Panel {
+                    horizontal-stretch: 2.4;
+                    min-width: 24rem;
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 6px;
+                        LedHeader { title: root.summary.top-title; value: ""; }
+                        ProcessTable {
+                            vertical-stretch: 1;
+                            rows: root.processes;
+                        }
+                    }
+                }
+            }
+
+            // Memory
+            Panel {
+                vertical-stretch: 3;
+                HorizontalLayout {
+                    padding: 10px;
+                    spacing: 12px;
+                    VerticalLayout {
+                        width: 2.6rem;
+                        spacing: 4px;
+                        LedMeter {
+                            vertical-stretch: 1;
+                            segments: 14;
+                            value: root.summary.mem-fraction;
+                            low-color: MonitorColors.c-memory;
+                            high-color: MonitorColors.c-memory.brighter(0.5);
+                        }
+                        Text {
+                            text: root.summary.mem-percent;
+                            color: Theme.text;
+                            font-size: 0.85rem;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 6px;
+                        HorizontalLayout {
+                            Text { text: "Memory Utilization"; color: Theme.text; font-size: 1.5rem; vertical-alignment: center; }
+                            Rectangle { horizontal-stretch: 1; }
+                            Text { text: root.summary.mem-value; color: Theme.text; font-size: 1rem; font-weight: 700; vertical-alignment: center; }
+                        }
+                        ChartFrame {
+                            vertical-stretch: 1;
+                            accent: MonitorColors.c-memory;
+                            left-top: root.summary.mem-axis-top;
+                            left-mid: root.summary.mem-axis-mid;
+                            left-bottom: "0 B";
+                            Series {
+                                width: 100%;
+                                height: 100%;
+                                line: root.summary.mem-line;
+                                area: root.summary.mem-area;
+                                tone: MonitorColors.c-memory;
+                            }
+                        }
+                        HorizontalLayout {
+                            Text { text: root.summary.mem-footer-left; color: Theme.muted-text; font-size: 0.85rem; }
+                            Rectangle { horizontal-stretch: 1; }
+                            Text { text: root.summary.mem-footer-right; color: Theme.muted-text; font-size: 0.85rem; }
+                        }
+                    }
+                }
+            }
+
+            // Network, disk, swap and processes
+            HorizontalLayout {
+                spacing: 12px;
+                height: 5.8rem;
+                for card in root.cards: SmallCard {
+                    horizontal-stretch: 1;
+                    info: card;
+                }
+            }
+
+            Text {
+                text: root.summary.status;
+                color: Theme.muted-text;
+                font-size: 0.8rem;
+                overflow: elide;
+            }
+        }
+    }
+
+    // ---- Dialogs ---------------------------------------------------------
+    if root.show-about: AboutDialog {
+        app-name: "ManxMonitor";
+        version: root.app-version;
+        icon: root.app-icon;
+        website: "https://glowingcat.com/ManxMonitor.html";
+        issues: "https://github.com/richlesh/ManxMonitor/issues";
+        licensed: root.about-licensed;
+        ok => { root.about-ok(); }
+        open-url(u) => { root.open-url(u); }
+    }
+
+    if root.show-splash: SplashDialog {
+        app-name: "ManxMonitor";
+        version: root.app-version;
+        icon: root.app-icon;
+        website: "https://glowingcat.com/ManxMonitor.html";
+        ok => { root.splash-dismiss(); }
+        open-url(u) => { root.open-url(u); }
+    }
+
+    if root.show-license: LicenseDialog {
+        email <=> root.license-email;
+        key <=> root.license-key;
+        valid: root.license-valid;
+        message: root.license-msg;
+        website: "https://glowingcat.com/ManxMonitor.html";
+        edit-op: root.edit-op;
+        edit-serial: root.edit-serial;
+        key-cursor-serial: root.license-key-cursor-serial;
+        key-edited => { root.license-key-edited(); }
+        save => { root.license-save(); }
+        cancel => { root.license-cancel(); }
+        open-url(u) => { root.open-url(u); }
+    }
+
+    if root.show-settings: SettingsDialog {
+        card-width: 400px;
+        theme-index <=> root.settings-theme-index;
+        font-index <=> root.settings-font-index;
+        theme-changed(i) => { root.theme-changed(i); }
+        font-size-changed(i) => { root.font-size-changed(i); }
+        save => { root.settings-save(); }
+        cancel => { root.settings-cancel(); }
+        HorizontalBox {
+            padding: 0px;
+            spacing: 8px;
+            Text { text: "Update every"; color: Theme.text; vertical-alignment: center; }
+            ComboBox {
+                horizontal-stretch: 1;
+                model: ["1 second", "2 seconds", "5 seconds"];
+                current-index <=> root.settings-interval-index;
+            }
+        }
+        HorizontalBox {
+            padding: 0px;
+            spacing: 8px;
+            Text { text: "Processes shown"; color: Theme.text; vertical-alignment: center; }
+            ComboBox {
+                horizontal-stretch: 1;
+                model: ["5", "10", "17"];
+                current-index <=> root.settings-top-index;
+            }
+        }
+    }
+}

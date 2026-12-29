@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=ManxMonitor
+Comment=System monitor with LED meters and glowing charts
+Exec=manxmonitor-gui %U
+Icon=manxmonitor
+Terminal=false
+Categories=System;Monitor;

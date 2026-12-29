@@ -1,0 +1,40 @@
+// ManxMonitor's colors.
+//
+// The accent colors (`cpu`, `memory`, ...) belong to the color scheme the user
+// picked (see schemes.rs); Rust sets them. The `c-*` colors are what the UI
+// draws with: the same accents, darkened on the Light theme so neon lines
+// stay readable on a pale chart. The surfaces follow the kit's Light/Dark
+// setting (`Theme.dark`).
+
+import { Theme } from "@glowingcat/theme.slint";
+
+export global MonitorColors {
+    // Set by the color scheme.
+    in property <color> cpu: #7dff4f;
+    in property <color> cpu-hot: #ffe600;
+    in property <color> memory: #ff2bd6;
+    in property <color> swap: #b44cff;
+    in property <color> temp: #ffb000;
+    in property <color> network: #2fa4ff;
+    in property <color> disk: #3ddc6b;
+    in property <color> led-text: #7dffd9;
+
+    // What the UI uses.
+    out property <color> c-cpu: Theme.dark ? cpu : cpu.darker(0.35);
+    out property <color> c-cpu-hot: Theme.dark ? cpu-hot : cpu-hot.darker(0.35);
+    out property <color> c-memory: Theme.dark ? memory : memory.darker(0.3);
+    out property <color> c-swap: Theme.dark ? swap : swap.darker(0.3);
+    out property <color> c-temp: Theme.dark ? temp : temp.darker(0.35);
+    out property <color> c-network: Theme.dark ? network : network.darker(0.3);
+    out property <color> c-disk: Theme.dark ? disk : disk.darker(0.4);
+    out property <color> c-led-text: Theme.dark ? led-text : led-text.brighter(0.2);
+
+    // Surfaces.
+    out property <color> panel: Theme.dark ? #11151a : #ffffff;
+    out property <color> panel-border: Theme.dark ? #2a323c : #c9d1db;
+    out property <color> chart-bg: Theme.dark ? #0a0d11 : #f1f4f8;
+    out property <color> grid: Theme.dark ? #ffffff17 : #00000017;
+    out property <color> led-header-bg: #05080b;
+    out property <color> sidebar-bg: Theme.dark ? #14181d : #e8ecf1;
+    out property <color> separator: Theme.dark ? #2a323c : #c9d1db;
+}

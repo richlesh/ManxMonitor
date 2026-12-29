@@ -1,0 +1,13 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Format check, clippy and tests on Linux, macOS and Windows, using
+# GlowingCatRustKit's shared workflow (at the same tag as the kit dependency).
+jobs:
+  test:
+    uses: richlesh/GlowingCatRustKit/.github/workflows/rust-app-ci.yml@2.9.0
+    secrets: inherit

@@ -1,0 +1,70 @@
+[package]
+name = "manxmonitor-gui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Slint desktop frontend for ManxMonitor"
+
+[[bin]]
+name = "manxmonitor-gui"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+slint = "1.18"
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+glowingcat-rust-kit.workspace = true
+manxmonitor-core.workspace = true
+
+# macOS: the native menu bar (muda) and our own winit backend with Slint's
+# default menu bar turned off. Both are pinned to what Slint 1.18 uses, so
+# there is one muda in the tree and its MenuEvent channel is shared.
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = "=0.19.3"
+i-slint-backend-winit = "=1.18.1"
+
+# Compile the .slint UI files into Rust at build time (and the license-salt
+# file and Windows resources; see build.rs).
+[build-dependencies]
+glowingcat-rust-kit-build.workspace = true
+
+[dev-dependencies]
+# Headless window for the UI tests.
+i-slint-backend-testing = "=1.18.1"
+tempfile = "3"
+
+# Packaging metadata read by GlowingCatRustKit's packaging scripts and release
+# workflow (see its packaging/meta.py).
+[package.metadata.glowingcat]
+name = "ManxMonitor"
+slug = "manxmonitor"
+bundle_id = "com.manxmonitor.gui"
+
+[package.metadata.deb]
+section = "utils"
+priority = "optional"
+depends = "libc6, libgcc-s1, libfontconfig1, libx11-6, libx11-xcb1, libxcb1, libxkbcommon0, libgl1"
+assets = [
+    ["target/release/manxmonitor-gui", "usr/bin/", "755"],
+    ["../packaging/manxmonitor.desktop", "usr/share/applications/", "644"],
+    ["src/resources/app_icon_256.png", "usr/share/icons/hicolor/256x256/apps/manxmonitor.png", "644"],
+]
+
+[package.metadata.generate-rpm]
+assets = [
+    { source = "target/release/manxmonitor-gui", dest = "/usr/bin/manxmonitor-gui", mode = "755" },
+    { source = "../packaging/manxmonitor.desktop", dest = "/usr/share/applications/manxmonitor.desktop", mode = "644" },
+    { source = "src/resources/app_icon_256.png", dest = "/usr/share/icons/hicolor/256x256/apps/manxmonitor.png", mode = "644" },
+]
+[package.metadata.generate-rpm.requires]
+fontconfig = "*"
+libX11 = "*"
+libxkbcommon = "*"
+mesa-libGL = "*"

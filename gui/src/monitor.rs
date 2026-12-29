@@ -1,0 +1,327 @@
+//! Turns what the sampler read into what the Summary page shows: formatted
+//! strings, LED fractions and chart paths. No window is involved, so it can
+//! run on the sampling thread and be tested on its own.
+
+use manxmonitor_core::{chart, format, History, Snapshot};
+use slint::SharedString;
+
+use crate::app::{CardInfo, ProcessRow, Summary};
+
+/// Points kept for each chart (at one update a second: two minutes).
+pub const HISTORY_LEN: usize = 120;
+/// The top of the temperature scale on the CPU chart, in °C.
+pub const TEMP_MAX_C: f32 = 110.0;
+/// The network bar is scaled to the fastest recent rate, but never to less
+/// than this, so a trickle doesn't fill it.
+const MIN_NET_SCALE: u64 = 100 * 1024;
+
+/// Everything one update puts on the page.
+pub struct Update {
+    pub summary: Summary,
+    pub processes: Vec<ProcessRow>,
+    pub cards: Vec<CardInfo>,
+}
+
+/// The recent values the charts draw, and the counter in the status line.
+pub struct Monitor {
+    cpu: History,
+    temp: History,
+    mem: History,
+    net: History,
+    updates: u64,
+}
+
+impl Default for Monitor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Monitor {
+    pub fn new() -> Self {
+        Self {
+            cpu: History::new(HISTORY_LEN),
+            temp: History::new(HISTORY_LEN),
+            mem: History::new(HISTORY_LEN),
+            net: History::new(HISTORY_LEN),
+            updates: 0,
+        }
+    }
+
+    /// Record a snapshot and describe the page for it. `interval_ms` is how
+    /// often updates come (shown in the status line).
+    pub fn update(&mut self, snap: &Snapshot, interval_ms: u64) -> Update {
+        self.updates += 1;
+        self.cpu.push(snap.cpu_percent);
+        // With no sensor the temperature line sits at the bottom.
+        self.temp.push(snap.temperature_c.unwrap_or(0.0));
+        self.mem.push(snap.mem_used as f32);
+        let net_now = snap.net_rx_per_sec + snap.net_tx_per_sec;
+        self.net.push(net_now as f32);
+
+        let cpu = self.cpu.to_vec();
+        let temp = self.temp.to_vec();
+        let mem = self.mem.to_vec();
+        let mem_max = snap.mem_total.max(1) as f32;
+        let cap = self.cpu.capacity();
+
+        let temp_text = snap
+            .temperature_c
+            .map(format::celsius)
+            .unwrap_or_else(|| "n/a".to_string());
+        let summary = Summary {
+            led_title: format!("CPU {}", format::percent(snap.cpu_percent)).into(),
+            cpu_fraction: snap.cpu_percent / 100.0,
+            cpu_text: format::percent(snap.cpu_percent).into(),
+            mem_fraction: snap.mem_fraction(),
+            mem_text: format!("{:.0}%", snap.mem_fraction() * 100.0).into(),
+            swap_fraction: snap.swap_fraction(),
+            swap_text: if snap.swap_total == 0 {
+                "none".into()
+            } else {
+                format!("{:.0}%", snap.swap_fraction() * 100.0).into()
+            },
+            temp_fraction: (snap.temperature_c.unwrap_or(0.0) / TEMP_MAX_C).clamp(0.0, 1.0),
+            temp_available: snap.temperature_c.is_some(),
+            temp_text: temp_text.clone().into(),
+            overview_value: format!("{:.0}%", snap.cpu_percent).into(),
+            cpu_line: chart::line_path(&cpu, cap, 100.0).into(),
+            cpu_area: chart::area_path(&cpu, cap, 100.0).into(),
+            temp_line: chart::line_path(&temp, cap, TEMP_MAX_C).into(),
+            overview_footer: format!(
+                "{} logical processors · {} · {}",
+                snap.cpu_count,
+                format::percent(snap.cpu_percent),
+                temp_text
+            )
+            .into(),
+            top_title: format!("TOP {} CPU PROCESSES", snap.processes.len().max(1)).into(),
+            mem_value: format!(
+                "{} / {}",
+                format::bytes(snap.mem_used),
+                format::bytes(snap.mem_total)
+            )
+            .into(),
+            mem_percent: format::percent(snap.mem_fraction() * 100.0).into(),
+            mem_line: chart::line_path(&mem, cap, mem_max).into(),
+            mem_area: chart::area_path(&mem, cap, mem_max).into(),
+            mem_axis_top: format::bytes(snap.mem_total).into(),
+            mem_axis_mid: format::bytes(snap.mem_total / 2).into(),
+            mem_footer_left: format!("Available {}", format::bytes(snap.mem_available)).into(),
+            mem_footer_right: format!("Swap {}", format::bytes(snap.swap_used)).into(),
+            status: format!(
+                "{} processes · up {} · updated every {} s · update {}",
+                snap.process_count,
+                format::uptime(snap.uptime_secs),
+                interval_ms as f32 / 1000.0,
+                self.updates
+            )
+            .into(),
+        };
+
+        let busiest = snap
+            .processes
+            .iter()
+            .map(|p| p.cpu_percent)
+            .fold(0.0_f32, f32::max);
+        let processes = snap
+            .processes
+            .iter()
+            .map(|p| ProcessRow {
+                pid: p.pid.to_string().into(),
+                name: SharedString::from(p.name.as_str()),
+                cpu: format::percent(p.cpu_percent).into(),
+                memory: format::bytes(p.memory).into(),
+                heat: if busiest > 0.0 {
+                    p.cpu_percent / busiest
+                } else {
+                    0.0
+                },
+            })
+            .collect();
+
+        let net_scale = self
+            .net
+            .to_vec()
+            .into_iter()
+            .fold(MIN_NET_SCALE as f32, f32::max);
+        let cards = vec![
+            CardInfo {
+                title: "Network".into(),
+                value: format::rate(net_now).into(),
+                detail: format!(
+                    "Down {} · Up {}",
+                    format::rate(snap.net_rx_per_sec),
+                    format::rate(snap.net_tx_per_sec)
+                )
+                .into(),
+                fraction: (net_now as f32 / net_scale).clamp(0.0, 1.0),
+                kind: 0,
+            },
+            CardInfo {
+                title: "Disk Space".into(),
+                value: format::percent(snap.disk_fraction() * 100.0).into(),
+                detail: format!(
+                    "{} of {} used",
+                    format::bytes(snap.disk_used),
+                    format::bytes(snap.disk_total)
+                )
+                .into(),
+                fraction: snap.disk_fraction(),
+                kind: 1,
+            },
+            CardInfo {
+                title: "Swap".into(),
+                value: if snap.swap_total == 0 {
+                    "none".into()
+                } else {
+                    format::percent(snap.swap_fraction() * 100.0).into()
+                },
+                detail: format!(
+                    "{} of {} used",
+                    format::bytes(snap.swap_used),
+                    format::bytes(snap.swap_total)
+                )
+                .into(),
+                fraction: snap.swap_fraction(),
+                kind: 2,
+            },
+            CardInfo {
+                title: "Processes".into(),
+                value: snap.process_count.to_string().into(),
+                detail: format!(
+                    "Up {} · {} cores",
+                    format::uptime(snap.uptime_secs),
+                    snap.cpu_count
+                )
+                .into(),
+                fraction: snap.cpu_percent / 100.0,
+                kind: 3,
+            },
+        ];
+
+        Update {
+            summary,
+            processes,
+            cards,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use manxmonitor_core::ProcessInfo;
+
+    fn snapshot() -> Snapshot {
+        Snapshot {
+            cpu_percent: 35.2,
+            cpu_count: 18,
+            mem_total: 128 << 30,
+            mem_used: 64 << 30,
+            mem_available: 60 << 30,
+            swap_total: 8 << 30,
+            swap_used: 2 << 30,
+            temperature_c: Some(55.0),
+            net_rx_per_sec: 20 * 1024,
+            net_tx_per_sec: 2 * 1024,
+            disk_total: 1000,
+            disk_used: 250,
+            processes: vec![
+                ProcessInfo {
+                    pid: 7,
+                    name: "busy".into(),
+                    cpu_percent: 10.0,
+                    memory: 5 << 20,
+                },
+                ProcessInfo {
+                    pid: 8,
+                    name: "calm".into(),
+                    cpu_percent: 2.5,
+                    memory: 1 << 20,
+                },
+            ],
+            process_count: 321,
+            uptime_secs: 3 * 3600,
+        }
+    }
+
+    #[test]
+    fn the_meters_and_headings_describe_the_snapshot() {
+        let u = Monitor::new().update(&snapshot(), 1000);
+        let s = &u.summary;
+        assert_eq!(s.led_title, "CPU 35.2%");
+        assert_eq!(s.cpu_fraction, 0.352);
+        assert_eq!(s.mem_fraction, 0.5);
+        assert_eq!(s.mem_text, "50%");
+        assert_eq!(s.swap_text, "25%");
+        assert!(s.temp_available);
+        assert_eq!(s.temp_text, "55.0 °C");
+        assert_eq!(s.temp_fraction, 0.5);
+        assert_eq!(s.top_title, "TOP 2 CPU PROCESSES");
+        assert_eq!(s.mem_value, "64.0 GB / 128.0 GB");
+        assert_eq!(s.mem_footer_left, "Available 60.0 GB");
+        assert!(s
+            .status
+            .starts_with("321 processes · up 3h 0m · updated every 1 s"));
+    }
+
+    #[test]
+    fn the_charts_grow_by_one_point_per_update() {
+        let mut m = Monitor::new();
+        let one = m.update(&snapshot(), 1000).summary.cpu_line.to_string();
+        let two = m.update(&snapshot(), 1000).summary.cpu_line.to_string();
+        assert_eq!(one.matches('L').count(), 0, "a single point is just M");
+        assert_eq!(two.matches('L').count(), 1);
+        assert!(
+            two.ends_with(&format!("L {:.1} 64.8", chart::VIEW_W)),
+            "{two}"
+        );
+    }
+
+    #[test]
+    fn the_process_rows_are_tinted_by_how_busy_they_are() {
+        let u = Monitor::new().update(&snapshot(), 1000);
+        assert_eq!(u.processes.len(), 2);
+        assert_eq!(u.processes[0].name, "busy");
+        assert_eq!(u.processes[0].cpu, "10.0%");
+        assert_eq!(u.processes[0].memory, "5.0 MB");
+        assert_eq!(u.processes[0].heat, 1.0);
+        assert_eq!(u.processes[1].heat, 0.25);
+    }
+
+    #[test]
+    fn four_cards_follow_the_snapshot() {
+        let u = Monitor::new().update(&snapshot(), 1000);
+        let titles: Vec<String> = u.cards.iter().map(|c| c.title.to_string()).collect();
+        assert_eq!(titles, ["Network", "Disk Space", "Swap", "Processes"]);
+        assert_eq!(u.cards[0].value, "22.0 KB/s");
+        assert_eq!(u.cards[0].fraction, 0.22, "of the 100 KB/s minimum scale");
+        assert_eq!(u.cards[1].fraction, 0.25);
+        assert_eq!(u.cards[3].value, "321");
+    }
+
+    #[test]
+    fn a_machine_with_no_sensor_or_swap_is_shown_plainly() {
+        let snap = Snapshot {
+            temperature_c: None,
+            swap_total: 0,
+            swap_used: 0,
+            ..snapshot()
+        };
+        let u = Monitor::new().update(&snap, 2000);
+        assert!(!u.summary.temp_available);
+        assert_eq!(u.summary.temp_text, "n/a");
+        assert_eq!(u.summary.swap_text, "none");
+        assert_eq!(u.cards[2].value, "none");
+        assert!(u.summary.status.contains("updated every 2 s"));
+    }
+
+    #[test]
+    fn an_idle_machine_has_untinted_rows() {
+        let mut snap = snapshot();
+        snap.processes.iter_mut().for_each(|p| p.cpu_percent = 0.0);
+        let u = Monitor::new().update(&snap, 1000);
+        assert!(u.processes.iter().all(|p| p.heat == 0.0));
+    }
+}
