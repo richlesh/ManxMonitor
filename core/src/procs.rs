@@ -55,7 +55,25 @@ pub fn status_name(s: ProcessStatus) -> &'static str {
 }
 
 /// Every process `system` knows, with the OS-specific details added.
-/// `system` must have been refreshed with processes, `users` with users.
+/// Refresh every process in `system`: sysinfo's usual readings (memory,
+/// CPU, disk, executable, tasks) plus the user, which
+/// `System::refresh_processes` leaves out. The user is read once per process.
+pub fn refresh(system: &mut System) {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing()
+            .with_memory()
+            .with_cpu()
+            .with_disk_usage()
+            .with_exe(UpdateKind::OnlyIfNotSet)
+            .with_tasks()
+            .with_user(UpdateKind::OnlyIfNotSet),
+    );
+}
+
+/// `system` must have been refreshed with [`refresh`], `users` with users.
 pub fn collect(system: &System, users: &Users) -> Vec<Proc> {
     let cpus = system.cpus().len().max(1) as f32;
     let extra = os::extras();
@@ -1079,7 +1097,7 @@ mod tests {
     #[test]
     fn this_machine_lists_its_processes() {
         let mut s = System::new();
-        s.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+        refresh(&mut s);
         let users = Users::new_with_refreshed_list();
         let procs = collect(&s, &users);
         let me = procs
@@ -1087,6 +1105,10 @@ mod tests {
             .find(|p| p.pid == std::process::id())
             .expect("this test");
         assert!(me.threads.unwrap_or(1) >= 1);
+        // From sysinfo itself, not only macOS's proc_pidinfo fallback, so
+        // Linux and Windows have users too.
+        let own = s.process(sysinfo::Pid::from_u32(me.pid)).expect("listed");
+        assert!(own.user_id().is_some(), "refresh reads the user");
         assert!(!me.user.is_empty(), "user names come from the user list");
         let rows = Tree::default().rows(&procs, (Column::Name, false), &Filter::default());
         assert!(matches!(rows.first(), Some(Row::Group { .. })));

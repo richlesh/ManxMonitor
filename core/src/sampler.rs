@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use crate::accel::Reading;
-use sysinfo::{Components, Disks, Networks, ProcessesToUpdate, System};
+use sysinfo::{Components, Disks, Networks, System};
 
 /// One process in the busiest-processes list.
 #[derive(Debug, Clone, PartialEq)]
@@ -128,7 +128,7 @@ impl Sampler {
         let mut system = System::new();
         system.refresh_cpu_all();
         system.refresh_memory();
-        system.refresh_processes(ProcessesToUpdate::All, true);
+        crate::procs::refresh(&mut system);
         Self {
             system,
             networks: Networks::new_with_refreshed_list(),
@@ -172,7 +172,7 @@ impl Sampler {
 
         self.system.refresh_cpu_all();
         self.system.refresh_memory();
-        self.system.refresh_processes(ProcessesToUpdate::All, true);
+        crate::procs::refresh(&mut self.system);
         self.networks.refresh(true);
         self.components.refresh(true);
         // Disk space changes slowly and listing disks is the costliest part.
