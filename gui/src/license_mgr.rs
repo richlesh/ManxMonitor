@@ -88,6 +88,9 @@ pub struct Prefs {
     /// Widths of the Processes page's columns the user has resized, in rem.
     #[serde(default)]
     pub proc_widths: BTreeMap<String, f32>,
+    /// Where the window was and how big, restored on the next start.
+    #[serde(default)]
+    pub window: Option<crate::placement::Placement>,
 }
 
 /// The narrowest and widest a resized column can be, in rem.

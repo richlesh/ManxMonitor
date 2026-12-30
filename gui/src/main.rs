@@ -15,6 +15,7 @@ mod license_mgr;
 #[cfg(target_os = "macos")]
 mod menu_macos;
 mod monitor;
+mod placement;
 mod proc_page;
 mod schemes;
 mod storage_page;

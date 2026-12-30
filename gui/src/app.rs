@@ -89,6 +89,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
         show_splash(&window, &ctrl);
     }
 
+    // Where the window was last time, and keep track of it from now on.
+    crate::placement::restore_and_track(&window, &ctrl);
+
     start_sampler(&window, ctrl.borrow().shared.clone());
 
     #[cfg(target_os = "macos")]

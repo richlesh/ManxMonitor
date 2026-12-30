@@ -23,12 +23,15 @@ serde_json.workspace = true
 glowingcat-rust-kit.workspace = true
 manxmonitor-core.workspace = true
 
-# macOS: the native menu bar (muda) and our own winit backend with Slint's
-# default menu bar turned off. Both are pinned to what Slint 1.18 uses, so
-# there is one muda in the tree and its MenuEvent channel is shared.
+# Slint's own winit backend, pinned to what Slint 1.18 uses: the window's
+# monitors and move/resize events for saving its place (placement.rs), and on
+# macOS a backend with Slint's default menu bar turned off.
+i-slint-backend-winit = "=1.18.1"
+
+# macOS: the native menu bar (muda), pinned like the backend so there is one
+# muda in the tree and its MenuEvent channel is shared.
 [target.'cfg(target_os = "macos")'.dependencies]
 muda = "=0.19.3"
-i-slint-backend-winit = "=1.18.1"
 
 # Compile the .slint UI files into Rust at build time (and the license-salt
 # file and Windows resources; see build.rs).

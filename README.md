@@ -163,8 +163,8 @@ generator script, `generate_license_key.py`, is also git-ignored and kept
 local.
 
 Settings (the saved license, theme, font size, color scheme, update interval,
-process count, and the column order, widths and sort of the Processes and
-Network tables) persist to
+process count, the column order, widths and sort of the Processes and
+Network tables, and the window's size and position) persist to
 `~/.config/glowingcat/manxmonitor-settings.json`.
 
 ## Packaging

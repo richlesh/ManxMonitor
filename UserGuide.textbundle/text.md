@@ -50,6 +50,8 @@ At the bottom of the sidebar, **Settings** opens the Settings dialog and **Color
 
 The line at the bottom of the Summary and CPU/GPU/NPU pages shows the number of processes, how long the computer has been up, the update interval, and a count of updates so far.
 
+ManxMonitor remembers the window's size and position and opens it there next time. If that place is no longer on a screen (a monitor was unplugged, or the screen is smaller), the window opens in the middle of the main screen, made smaller if it doesn't fit.
+
 ---
 
 ## Summary
@@ -327,7 +329,7 @@ On macOS the menus are in the system menu bar. On Windows and Linux they are at 
 
 | File | Location | Purpose |
 |------|----------|---------|
-| Settings | `~/.config/glowingcat/manxmonitor-settings.json` (Windows: `.config\glowingcat\manxmonitor-settings.json` in your user folder) | Theme, font size, color scheme, update interval, process count, the column order, widths and sort of the Processes and Network tables, and the saved license |
+| Settings | `~/.config/glowingcat/manxmonitor-settings.json` (Windows: `.config\glowingcat\manxmonitor-settings.json` in your user folder) | Theme, font size, color scheme, update interval, process count, the column order, widths and sort of the Processes and Network tables, the window's size and position, and the saved license |
 
 Deleting the settings file resets all settings, including the saved license.
 
