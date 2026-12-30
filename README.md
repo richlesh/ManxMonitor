@@ -65,9 +65,9 @@ See the [User Guide](UserGuide.textbundle/text.md).
 | | macOS | Linux | Windows |
 |---|---|---|---|
 | CPU, memory, disk, network, processes, temperature | `sysinfo` | `sysinfo` | `sysinfo` |
-| GPU engines | IOKit `PerformanceStatistics`; IOReport `SOC Floor` (video engines) | DRM fdinfo, amdgpu `gpu_busy_percent`, NVML | PDH `GPU Engine` counters |
+| GPU engines | IOKit `PerformanceStatistics`; IOReport `SOC Floor` (video engines) | DRM fdinfo (i915, xe, amdgpu, panthor, panfrost, msm, v3d), amdgpu `gpu_busy_percent`, NVML | PDH `GPU Engine` counters |
 | NPU | IOReport energy `ANE*` (watts) | `/sys/class/accel` | DXCore NPU adapters, PDH counters |
-| Power | Battery `PowerTelemetryData`, else SMC `PSTR` | n/a | n/a |
+| Power | Battery `PowerTelemetryData`, else SMC `PSTR` | Battery `power_now` while discharging | n/a |
 | System Info | `system_profiler -json` | `/sys`, `/proc`, `lscpu`, `lsblk`, `lspci`, `ip` | CIM classes through PowerShell |
 | Processes | `sysinfo`; `proc_pidinfo` (parent, status, threads); `lsappinfo` (apps) | `sysinfo`; `/proc` (threads, apps by display) | `sysinfo`; Toolhelp (threads), visible windows (apps) |
 | Storage | `getmntinfo` (Finder-visible mounts), `sysinfo` (names) | `/proc/self/mounts`, `statvfs`, `/dev/disk/by-label`, `/sys/block` | `sysinfo` |

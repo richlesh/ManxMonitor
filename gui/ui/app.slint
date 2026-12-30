@@ -639,7 +639,7 @@ export component MainWindow inherits Window {
                     padding: 10px;
                     spacing: 8px;
                     LedHeader { title: root.perf-gpu-title; value: ""; }
-                    HorizontalLayout {
+                    if root.perf-gpu.length > 0: HorizontalLayout {
                         vertical-stretch: 1;
                         spacing: 8px;
                         for g in root.perf-gpu: PerfChart {
@@ -666,7 +666,9 @@ export component MainWindow inherits Window {
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
-                    HorizontalLayout {
+                    // Only with charts: an empty layout has a maximum width of
+                    // zero, which would shrink the whole page to its minimum.
+                    if root.perf-npu.length > 0: HorizontalLayout {
                         vertical-stretch: 1;
                         spacing: 8px;
                         for n in root.perf-npu: PerfChart {

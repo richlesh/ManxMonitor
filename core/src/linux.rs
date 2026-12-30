@@ -5,12 +5,21 @@
 //!   `intel_gpu_top -p` use). Only the user's own processes can be read, so
 //!   GPU work by other users is not counted. amdgpu's system-wide
 //!   `gpu_busy_percent` is used for the renderer as well.
+//! * Arm Mali (panthor, panfrost), Qualcomm Adreno (msm) and Raspberry Pi
+//!   (v3d) GPUs: the same fdinfo counters. panthor and panfrost publish them
+//!   only while the driver's `profiling` switch is on (root sets it:
+//!   `echo 3 > /sys/class/drm/card0/device/profiling`; panfrost takes 1);
+//!   until then their graphs read "n/a".
 //! * NVIDIA GPUs: NVML (`libnvidia-ml.so`), loaded at run time.
 //! * NPUs: every `/sys/class/accel` device. Intel NPUs report busy time in
 //!   `npu_busy_time_us`; others are listed but read "n/a".
 //!
-//! Linux GPUs have no tiler engine, so it is always "n/a". On Intel GPUs
-//! encoding and decoding run on the same video engine, so both graphs show it.
+//! * Power: the batteries' draw while discharging (`/sys/class/power_supply`).
+//!   Desktops and boards without a battery read "n/a".
+//!
+//! Only panfrost (`vertex-tiler`) and v3d (`bin`) report a tiler engine;
+//! elsewhere it is "n/a". On Intel GPUs encoding and decoding run on the
+//! same video engine, so both graphs show it.
 
 // Off Linux only the parsers are built, for their tests.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -113,6 +122,7 @@ fn busy_percent(before: Counter, after: Counter, elapsed_ns: f64) -> Option<f32>
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Slot {
     Renderer,
+    Tiler,
     Encoder,
     Decoder,
     Scaler,
@@ -122,6 +132,10 @@ fn slots(engine: &str) -> &'static [Slot] {
     match engine {
         // i915, amdgpu, xe.
         "render" | "gfx" | "rcs" => &[Slot::Renderer],
+        // panthor (one engine for everything), panfrost, msm.
+        "panthor" | "fragment" | "gpu" => &[Slot::Renderer],
+        // panfrost's vertex and tiler jobs, v3d's binner.
+        "vertex-tiler" | "bin" => &[Slot::Tiler],
         // Intel's video engine both decodes and encodes.
         "video" | "vcs" => &[Slot::Encoder, Slot::Decoder],
         "video-enhance" | "vecs" => &[Slot::Scaler],
@@ -215,6 +229,44 @@ fn read_u64(path: &Path) -> Option<u64> {
     fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 
+/// The batteries' combined draw in watts while the machine runs on them
+/// (`power_now`, or `current_now` times `voltage_now`). On mains power a
+/// battery's numbers are its charging, not the machine's draw, so `None`.
+pub fn power_watts() -> Option<f32> {
+    let supplies = fs::read_dir("/sys/class/power_supply").ok()?;
+    let mut total = None;
+    for s in supplies.flatten() {
+        let d = s.path();
+        let read = |f: &str| fs::read_to_string(d.join(f)).unwrap_or_default();
+        if let Some(w) = battery_watts(
+            &read("type"),
+            &read("status"),
+            &read("power_now"),
+            &read("current_now"),
+            &read("voltage_now"),
+        ) {
+            *total.get_or_insert(0.0) += w;
+        }
+    }
+    total
+}
+
+/// One power supply's draw, from its sysfs files (µW, µA, µV).
+fn battery_watts(
+    kind: &str,
+    status: &str,
+    power_uw: &str,
+    current_ua: &str,
+    voltage_uv: &str,
+) -> Option<f32> {
+    if kind.trim() != "Battery" || status.trim() != "Discharging" {
+        return None;
+    }
+    let n = |s: &str| s.trim().parse::<f64>().ok().map(f64::abs);
+    let uw = n(power_uw).or_else(|| Some(n(current_ua)? * n(voltage_uv)? / 1e6))?;
+    Some((uw / 1e6) as f32)
+}
+
 /// The Performance page's GPU engines and NPUs.
 pub struct Accel {
     clients: HashMap<(String, u64), Client>,
@@ -260,6 +312,14 @@ impl Accel {
                         present(slot, pc);
                     }
                 }
+                "msm" | "v3d" => present(&mut e.renderer, pc),
+                // These report busy time only while profiling is on (panfrost:
+                // 1; panthor: a bit mask, 2 or 3 for busy time).
+                "panthor" | "panfrost" => {
+                    if read_u64(&dev.join("profiling")).is_some_and(|p| p > 0) {
+                        present(&mut e.renderer, pc);
+                    }
+                }
                 "amdgpu" => {
                     for slot in [&mut e.renderer, &mut e.encoder, &mut e.decoder] {
                         present(slot, pc);
@@ -294,6 +354,7 @@ impl Accel {
             for slot in slots(engine) {
                 let s = match slot {
                     Slot::Renderer => &mut e.renderer,
+                    Slot::Tiler => &mut e.tiler,
                     Slot::Encoder => &mut e.encoder,
                     Slot::Decoder => &mut e.decoder,
                     Slot::Scaler => &mut e.scaler,
@@ -419,6 +480,63 @@ mod tests {
         assert_eq!(busy_percent(c(0, 0), n(1, 1), 1.0), None);
     }
 
+    const PANTHOR: &str = "drm-driver:\tpanthor\ndrm-client-id:\t12\n\
+        drm-engine-panthor:\t4000000 ns\ndrm-cycles-panthor:\t3500000\n\
+        drm-maxfreq-panthor:\t1000000000 Hz\ndrm-curfreq-panthor:\t216000000 Hz\n\
+        drm-total-memory:\t9216 KiB\n";
+
+    #[test]
+    fn fdinfo_of_panthor_parses_without_a_pci_address() {
+        let (id, c) = parse_fdinfo(PANTHOR).unwrap();
+        assert_eq!(
+            (id, c.pdev.as_str(), c.driver.as_str()),
+            (12, "", "panthor")
+        );
+        assert_eq!(
+            c.engines["panthor"],
+            Counter::Nanos {
+                busy: 4000000,
+                capacity: 1
+            }
+        );
+        assert_eq!(
+            c.engines.len(),
+            1,
+            "frequencies and cycles without totals are not engines"
+        );
+        // Profiling off: only the frequencies, so no engines.
+        let (_, off) = parse_fdinfo(
+            "drm-driver:\tpanthor\ndrm-client-id:\t3\ndrm-curfreq-panthor:\t216000000 Hz\n",
+        )
+        .unwrap();
+        assert!(off.engines.is_empty());
+    }
+
+    #[test]
+    fn a_discharging_battery_gives_the_power_draw() {
+        let w = |k, s, p, c, v| battery_watts(k, s, p, c, v);
+        assert_eq!(
+            w("Battery\n", "Discharging\n", "15500000\n", "", ""),
+            Some(15.5)
+        );
+        // No power_now: current times voltage (2 A at 12 V).
+        assert_eq!(
+            w("Battery", "Discharging", "", "2000000", "12000000"),
+            Some(24.0)
+        );
+        assert_eq!(
+            w("Battery", "Charging", "15500000", "", ""),
+            None,
+            "on mains"
+        );
+        assert_eq!(
+            w("Mains", "Discharging", "1", "", ""),
+            None,
+            "not a battery"
+        );
+        assert_eq!(w("Battery", "Discharging", "", "", ""), None);
+    }
+
     #[test]
     fn engine_classes_map_to_graphs() {
         assert_eq!(slots("render"), [Slot::Renderer]);
@@ -427,6 +545,11 @@ mod tests {
         assert_eq!(slots("vecs"), [Slot::Scaler]);
         assert_eq!(slots("enc_1"), [Slot::Encoder]);
         assert_eq!(slots("dec"), [Slot::Decoder]);
+        assert_eq!(slots("panthor"), [Slot::Renderer]);
+        assert_eq!(slots("fragment"), [Slot::Renderer]);
+        assert_eq!(slots("vertex-tiler"), [Slot::Tiler]);
+        assert_eq!(slots("bin"), [Slot::Tiler]);
+        assert_eq!(slots("gpu"), [Slot::Renderer]);
         assert!(slots("copy").is_empty());
     }
 }

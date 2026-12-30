@@ -32,7 +32,7 @@ pub struct Snapshot {
     pub temperature_c: Option<f32>,
     /// GPU use, 0 to 100 (macOS only for now).
     pub gpu_percent: Option<f32>,
-    /// Whole-system power draw in watts (macOS only for now).
+    /// Whole-system power draw in watts (macOS; Linux on battery).
     pub power_watts: Option<f32>,
     /// Each logical CPU's use, 0 to 100.
     pub cpu_cores: Vec<f32>,
@@ -223,10 +223,11 @@ impl Sampler {
         let (gpu_percent, power_watts) = (engines.device, self.power.watts());
         // Elsewhere the Summary page's GPU meter shows the renderer (3D) engine.
         #[cfg(not(target_os = "macos"))]
-        let (gpu_percent, power_watts) = (
-            engines.renderer.as_ref().map(crate::accel::Engine::value),
-            None,
-        );
+        let gpu_percent = engines.renderer.as_ref().map(crate::accel::Engine::value);
+        #[cfg(target_os = "linux")]
+        let power_watts = crate::linux::power_watts();
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        let power_watts = None;
 
         Snapshot {
             cpu_percent: self.system.global_cpu_usage().clamp(0.0, 100.0),

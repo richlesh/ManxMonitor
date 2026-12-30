@@ -713,6 +713,21 @@ mod tests {
     }
 
     #[test]
+    fn the_performance_page_fills_the_window_without_an_npu() {
+        let (w, _c, _home) = window();
+        let mut snap = snapshot();
+        snap.npus.clear();
+        apply_update(&w, Monitor::new().update(&snap, 1000));
+        press(&w, "CPU/GPU/NPU");
+        let label = ElementHandle::find_by_accessible_label(&w, "No NPU found")
+            .next()
+            .expect("the note");
+        // The window is 1280 wide and the sidebar about 200: the panel's
+        // note spans the rest, not the narrow minimum.
+        assert!(label.size().width > 800.0, "{:?}", label.size());
+    }
+
+    #[test]
     fn the_system_info_page_lists_sections_and_opens_and_closes_groups() {
         let (w, _c, _home) = window();
         crate::info_page::tests::fake(&w);
