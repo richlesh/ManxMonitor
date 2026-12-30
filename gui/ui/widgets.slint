@@ -2,7 +2,7 @@
 // table and the panels they sit in. Everything is Slint primitives
 // (Rectangles and Paths), so it looks the same on Linux, macOS and Windows.
 
-import { ListView } from "std-widgets.slint";
+import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "@glowingcat/theme.slint";
 import { MonitorColors } from "colors.slint";
 
@@ -65,7 +65,9 @@ export component LedMeter inherits Rectangle {
         for i in root.segments: Rectangle {
             property <int> from-bottom: root.segments - 1 - i;
             property <bool> lit: root.available && from-bottom < root.value * root.segments;
-            property <color> tint: root.low-color.mix(root.high-color, from-bottom / (root.segments - 1));
+            // `a.mix(b, f)` is `f` parts `a`, so the top segment (f = 1) is
+            // all `high-color`.
+            property <color> tint: root.high-color.mix(root.low-color, from-bottom / (root.segments - 1));
             background: lit ? tint : tint.with-alpha(0.13);
             border-radius: 1px;
         }
@@ -96,11 +98,15 @@ export component Series inherits Rectangle {
     in property <color> tone;
     in property <bool> fill: true;
     in property <bool> glow: true;
+    in property <length> line-width: 1.6px;
     if root.fill: Path {
         width: 100%;
         height: 100%;
         viewbox-width: 1000;
         viewbox-height: 100;
+        // Stretch the box to the chart; the default keeps its 10:1 shape
+        // and squeezes the line into a strip across the middle.
+        fit: ImageFit.fill;
         commands: root.area;
         fill: @linear-gradient(180deg, root.tone.with-alpha(0.38) 0%, root.tone.with-alpha(0.02) 100%);
     }
@@ -109,6 +115,9 @@ export component Series inherits Rectangle {
         height: 100%;
         viewbox-width: 1000;
         viewbox-height: 100;
+        // Stretch the box to the chart; the default keeps its 10:1 shape
+        // and squeezes the line into a strip across the middle.
+        fit: ImageFit.fill;
         commands: root.line;
         stroke: root.tone.with-alpha(0.10);
         stroke-width: 10px;
@@ -120,6 +129,9 @@ export component Series inherits Rectangle {
         height: 100%;
         viewbox-width: 1000;
         viewbox-height: 100;
+        // Stretch the box to the chart; the default keeps its 10:1 shape
+        // and squeezes the line into a strip across the middle.
+        fit: ImageFit.fill;
         commands: root.line;
         stroke: root.tone.with-alpha(0.25);
         stroke-width: 5px;
@@ -131,9 +143,12 @@ export component Series inherits Rectangle {
         height: 100%;
         viewbox-width: 1000;
         viewbox-height: 100;
+        // Stretch the box to the chart; the default keeps its 10:1 shape
+        // and squeezes the line into a strip across the middle.
+        fit: ImageFit.fill;
         commands: root.line;
         stroke: root.tone;
-        stroke-width: 1.6px;
+        stroke-width: root.line-width;
         stroke-line-join: round;
         stroke-line-cap: round;
     }
@@ -151,10 +166,11 @@ export component ChartFrame inherits Rectangle {
     in property <string> right-bottom;
     in property <int> rows: 4;
     in property <int> cols: 12;
+    in property <float> border-alpha: 0.75;
     background: MonitorColors.chart-bg;
     border-radius: 4px;
     border-width: 1px;
-    border-color: root.accent.with-alpha(0.75);
+    border-color: root.accent.with-alpha(root.border-alpha);
     clip: true;
 
     for r in root.rows - 1: Rectangle {
@@ -178,6 +194,72 @@ export component ChartFrame inherits Rectangle {
     Text { x: root.width - self.width - 5px; y: 2px; text: root.right-top; color: MonitorColors.c-temp; font-size: 0.8rem; }
     Text { x: root.width - self.width - 5px; y: (root.height - self.height) / 2; text: root.right-mid; color: MonitorColors.c-temp; font-size: 0.8rem; }
     Text { x: root.width - self.width - 5px; y: root.height - self.height - 2px; text: root.right-bottom; color: MonitorColors.c-temp; font-size: 0.8rem; }
+}
+
+// One small chart on the Performance page. The strings are already
+// formatted and `line` is in the 1000 x 100 box of manxmonitor_core::chart.
+export struct PerfGraph {
+    title: string,
+    // One value per engine, joined with " · ".
+    value: string,
+    // One path per engine of this type (a single one for most graphs).
+    lines: [string],
+    // The value at the top of the chart ("100%", "2 W"); empty for none.
+    top: string,
+    available: bool,
+}
+
+export component PerfChart inherits Rectangle {
+    in property <PerfGraph> graph;
+    in property <color> tone: MonitorColors.c-cpu;
+    in property <int> rows: 4;
+    // The plot lines are a little brighter than the frame's color.
+    property <color> line-tone: root.tone.brighter(0.25);
+    VerticalLayout {
+        spacing: 3px;
+        HorizontalLayout {
+            spacing: 4px;
+            Text {
+                text: root.graph.title;
+                color: Theme.text;
+                font-size: 0.8rem;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: root.graph.available ? root.graph.value : "n/a";
+                color: root.graph.available ? root.tone : Theme.muted-text;
+                font-size: 0.8rem;
+                font-weight: 700;
+            }
+        }
+        ChartFrame {
+            vertical-stretch: 1;
+            min-height: 2rem;
+            accent: root.graph.available ? root.tone : Theme.muted-text;
+            rows: root.rows;
+            cols: 6;
+            border-alpha: 0.35;
+            left-top: root.graph.top;
+            // With several engines, each line gets its own shade.
+            if root.graph.available: Rectangle {
+                width: 100%;
+                height: 100%;
+                for line[i] in root.graph.lines: Series {
+                    width: 100%;
+                    height: 100%;
+                    line: line;
+                    tone: Math.mod(i, 4) == 0 ? root.line-tone
+                        : Math.mod(i, 4) == 1 ? root.line-tone.mix(#ffffff, 0.45)
+                        : Math.mod(i, 4) == 2 ? root.line-tone.darker(0.35)
+                        : root.line-tone.mix(#ffffff, 0.75);
+                    fill: false;
+                    glow: false;
+                    line-width: 1px;
+                }
+            }
+        }
+    }
 }
 
 // One process in the table. The numbers are already formatted.
@@ -267,10 +349,21 @@ export component SideItem inherits Rectangle {
     callback clicked();
     height: 2.5rem;
     border-radius: 8px;
+    // A button to screen readers (and the UI tests).
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-item-selected: root.selected;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
     background: root.selected ? MonitorColors.c-cpu.with-alpha(0.20)
         : (area.has-hover && root.enabled ? #ffffff10 : transparent);
     Text {
         x: 14px;
+        accessible-role: none;
         text: root.text;
         color: root.enabled ? Theme.text : Theme.muted-text;
         font-weight: root.selected ? 700 : 400;
@@ -280,5 +373,342 @@ export component SideItem inherits Rectangle {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? pointer : default;
         clicked => { root.clicked(); }
+    }
+}
+
+// ---- System Info -----------------------------------------------------------
+
+// An entry in the System Info section list: a group heading ("Hardware")
+// or a section ("USB").
+export struct InfoItem {
+    text: string,
+    heading: bool,
+    // The section's number; -1 for headings.
+    index: int,
+}
+
+// One visible row of a section's tree.
+export struct InfoRow {
+    label: string,
+    value: string,
+    depth: int,
+    has-children: bool,
+    open: bool,
+}
+
+export component InfoList inherits Rectangle {
+    in property <[InfoItem]> items;
+    in property <int> selected: -1;
+    in property <color> accent: MonitorColors.c-cpu;
+    callback select(int);
+    ListView {
+        for item in root.items: Rectangle {
+            height: item.heading ? 2.3rem : 1.9rem;
+            border-radius: 6px;
+            background: !item.heading && item.index == root.selected ? root.accent.with-alpha(0.20)
+                : (!item.heading && hover.has-hover ? #ffffff10 : transparent);
+            accessible-role: button;
+            accessible-enabled: !item.heading;
+            accessible-label: item.text;
+            accessible-item-selected: !item.heading && item.index == root.selected;
+            accessible-action-default => {
+                if !item.heading {
+                    root.select(item.index);
+                }
+            }
+            Text {
+                x: item.heading ? 6px : 14px;
+                y: item.heading ? parent.height - self.height - 4px : (parent.height - self.height) / 2;
+                accessible-role: none;
+                text: item.text;
+                color: item.heading ? Theme.muted-text : Theme.text;
+                font-size: item.heading ? 0.8rem : 0.95rem;
+                font-weight: item.heading ? 700 : (item.index == root.selected ? 700 : 400);
+            }
+            hover := TouchArea {
+                enabled: !item.heading;
+                mouse-cursor: item.heading ? default : pointer;
+                clicked => { root.select(item.index); }
+            }
+        }
+    }
+}
+
+// A section's tree: labels and values, indented by depth, with an open/close
+// arrow on every group.
+export component InfoTree inherits Rectangle {
+    in property <[InfoRow]> rows;
+    in property <color> accent: MonitorColors.c-cpu;
+    callback toggle(int);
+    ListView {
+        for row[i] in root.rows: Rectangle {
+            height: 1.85rem;
+            accessible-role: list-item;
+            accessible-label: row.label;
+            accessible-value: row.value;
+            accessible-expandable: row.has-children;
+            accessible-expanded: row.open;
+            accessible-action-default => {
+                if row.has-children {
+                    root.toggle(i);
+                }
+            }
+            HorizontalLayout {
+                padding-left: 6px + row.depth * 1.1rem;
+                padding-right: 8px;
+                spacing: 6px;
+                Rectangle {
+                    width: 0.9rem;
+                    if row.has-children: Path {
+                        width: 0.55rem;
+                        height: 0.55rem;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        viewbox-width: 10;
+                        viewbox-height: 10;
+                        // ▸ closed, ▾ open
+                        commands: row.open ? "M 0 2 L 10 2 L 5 9 Z" : "M 2 0 L 9 5 L 2 10 Z";
+                        fill: row.open ? root.accent : Theme.muted-text;
+                    }
+                }
+                Text {
+                    accessible-role: none;
+                    text: row.label;
+                    width: row.has-children && row.value == "" ? self.preferred-width : 15rem;
+                    horizontal-stretch: row.has-children && row.value == "" ? 1 : 0;
+                    color: Theme.text;
+                    font-weight: row.has-children ? 700 : 400;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if row.value != "": Text {
+                    accessible-role: none;
+                    text: row.value;
+                    horizontal-stretch: 1;
+                    color: Theme.muted-text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                x: 6px + row.depth * 1.1rem + 1.3rem;
+                width: parent.width - self.x;
+                height: 1px;
+                background: MonitorColors.separator.with-alpha(0.6);
+            }
+            if row.has-children: TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.toggle(i); }
+            }
+        }
+    }
+}
+
+// ---- Network (LAN scan) ------------------------------------------------------
+
+// A toolbar button drawn as an icon: `commands` is an SVG path in a 16 x 16
+// box, filled or stroked.
+export component IconButton inherits Rectangle {
+    in property <string> commands;
+    in property <bool> filled: true;
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <color> tone: Theme.text;
+    callback clicked();
+    width: 2.2rem;
+    height: 2.2rem;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: MonitorColors.panel-border;
+    background: !root.enabled ? transparent
+        : (area.pressed ? #ffffff24 : (area.has-hover ? #ffffff12 : transparent));
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
+    Path {
+        width: 1.05rem;
+        height: 1.05rem;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: root.commands;
+        fill: root.filled ? (root.enabled ? root.tone : Theme.muted-text) : transparent;
+        stroke: root.filled ? transparent : (root.enabled ? root.tone : Theme.muted-text);
+        stroke-width: 1.5px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+    area := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A column of the LAN table. Positions and widths are in rem.
+export struct LanColumn {
+    title: string,
+    x: float,
+    width: float,
+    // 0 not sorted, 1 ascending, 2 descending.
+    sort: int,
+    // Drawn as a coloured dot instead of text.
+    ping: bool,
+}
+
+// A host in the LAN table: one string per column, in column order.
+export struct LanRow {
+    cells: [string],
+    // 0 none, 1 quick reply, 2 slow reply, 3 no reply.
+    ping: int,
+}
+
+// The table: a header that sorts on click and reorders on drag, over
+// rows that scroll both ways.
+export component LanTable inherits Rectangle {
+    in property <[LanColumn]> columns;
+    in property <[LanRow]> rows;
+    // Sum of the column widths, in rem.
+    in property <float> total-width;
+    in property <color> accent: MonitorColors.c-cpu;
+    callback sort(int);
+    // A column dragged from `from` and dropped at `x` rem into the table.
+    callback move-column(/* from */ int, /* x */ float);
+
+    property <length> row-h: 1.75rem;
+    property <length> header-h: 1.9rem;
+    property <int> drag-from: -1;
+    property <bool> dragging: false;
+    property <length> press-x;
+    property <length> drag-x;
+    clip: true;
+
+    header := Rectangle {
+        y: 0;
+        height: root.header-h;
+        background: MonitorColors.chart-bg;
+        clip: true;
+        for col[c] in root.columns: Rectangle {
+            x: col.x * 1rem + sv.content-x;
+            width: col.width * 1rem;
+            height: root.header-h;
+            background: root.dragging && root.drag-from == c ? root.accent.with-alpha(0.25)
+                : (col.sort != 0 ? root.accent.with-alpha(0.10) : transparent);
+            accessible-role: button;
+            accessible-label: col.title;
+            accessible-description: col.sort == 1 ? "sorted ascending"
+                : (col.sort == 2 ? "sorted descending" : "");
+            accessible-action-default => { root.sort(c); }
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 6px;
+                spacing: 4px;
+                Text {
+                    accessible-role: none;
+                    text: col.title;
+                    color: Theme.text;
+                    font-weight: col.sort != 0 ? 700 : 400;
+                    font-size: 0.9rem;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                if col.sort != 0: Path {
+                    width: 0.55rem;
+                    height: 0.55rem;
+                    y: (parent.height - self.height) / 2;
+                    viewbox-width: 10;
+                    viewbox-height: 10;
+                    // ▲ ascending, ▼ descending
+                    commands: col.sort == 1 ? "M 0 9 L 10 9 L 5 1 Z" : "M 0 1 L 10 1 L 5 9 Z";
+                    fill: root.accent;
+                }
+            }
+            Rectangle {
+                x: parent.width - 1px;
+                width: 1px;
+                background: MonitorColors.separator;
+            }
+            TouchArea {
+                mouse-cursor: root.dragging ? grabbing : pointer;
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.left {
+                        if e.kind == PointerEventKind.down {
+                            root.drag-from = c;
+                            root.press-x = parent.x + self.mouse-x;
+                            root.drag-x = root.press-x;
+                            root.dragging = false;
+                        } else if e.kind == PointerEventKind.up {
+                            if root.dragging {
+                                root.move-column(c, (root.drag-x - sv.content-x) / 1rem);
+                            } else if root.drag-from == c {
+                                root.sort(c);
+                            }
+                            root.dragging = false;
+                            root.drag-from = -1;
+                        }
+                    }
+                }
+                moved => {
+                    if self.pressed {
+                        root.drag-x = parent.x + self.mouse-x;
+                        if abs(root.drag-x - root.press-x) > 6px {
+                            root.dragging = true;
+                        }
+                    }
+                }
+            }
+        }
+        // Where a dragged column will land.
+        if root.dragging: Rectangle {
+            x: root.drag-x - 1px;
+            width: 2px;
+            background: root.accent;
+        }
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: MonitorColors.separator;
+        }
+    }
+
+    sv := ScrollView {
+        y: root.header-h;
+        width: root.width;
+        height: root.height - root.header-h;
+        content-width: max(self.width, root.total-width * 1rem);
+        content-height: root.rows.length * root.row-h;
+        for row[r] in root.rows: Rectangle {
+            y: r * root.row-h;
+            height: root.row-h;
+            width: sv.content-width;
+            background: Math.mod(r, 2) == 1 ? MonitorColors.grid : transparent;
+            for cell[c] in row.cells: Rectangle {
+                x: root.columns[c].x * 1rem;
+                width: root.columns[c].width * 1rem;
+                if root.columns[c].ping && row.ping != 0: Rectangle {
+                    width: 0.7rem;
+                    height: 0.7rem;
+                    border-radius: self.width / 2;
+                    background: row.ping == 1 ? #34c759 : (row.ping == 2 ? #ffcc00 : #ff3b30);
+                    accessible-role: text;
+                    accessible-label: row.ping == 1 ? "replied" : (row.ping == 2 ? "replied slowly" : "no reply");
+                }
+                if !root.columns[c].ping: Text {
+                    x: 8px;
+                    width: parent.width - 14px;
+                    text: cell;
+                    color: Theme.text;
+                    font-size: 0.9rem;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
     }
 }

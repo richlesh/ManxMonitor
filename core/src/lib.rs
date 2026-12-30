@@ -5,12 +5,28 @@
 //!   and the busiest processes, read with `sysinfo` on Linux, macOS and Windows.
 //! * [`history`]: a fixed-length series of recent values for a chart.
 //! * [`chart`]: turns a series into the SVG path text a Slint `Path` draws.
+//! * [`accel`]: the GPU engines and NPUs on the Performance page, read by
+//!   `macos`, `linux` or `windows`.
+//! * `macos`: GPU use and system power through IOKit (macOS only).
+//! * [`info`]: the System Info page's sections, as trees of labelled values.
+//! * [`lanscan`]: the Network page's scan of the devices on a LAN.
 //! * [`format`]: sizes, rates, percentages and uptimes as short strings.
 
+pub mod accel;
 pub mod chart;
 pub mod format;
 pub mod history;
+pub mod info;
+pub mod lanscan;
+// The Linux and Windows parsers are unit-tested on every OS.
+#[cfg(any(target_os = "linux", test))]
+pub mod linux;
+#[cfg(target_os = "macos")]
+pub mod macos;
 pub mod sampler;
+#[cfg(any(target_os = "windows", test))]
+pub mod windows;
 
+pub use accel::{Reading, Unit};
 pub use history::History;
 pub use sampler::{ProcessInfo, Sampler, Snapshot};

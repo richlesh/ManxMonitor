@@ -1,17 +1,19 @@
 // ManxMonitor main window (Slint): the Summary page and the shared Glowing Cat
 // dialogs (About, Splash, License Key, Settings) from GlowingCatRustKit.
 
-import { Button, ComboBox, HorizontalBox, Palette } from "std-widgets.slint";
+import { Button, ComboBox, HorizontalBox, LineEdit, Palette } from "std-widgets.slint";
 import { Theme, Hyperlink, DialogScrim, ClipField } from "@glowingcat/theme.slint";
 import { AboutDialog, SplashDialog, LicenseDialog, SettingsDialog } from "@glowingcat/dialogs.slint";
 import { MonitorColors } from "colors.slint";
 import {
     Panel, LedHeader, LedMeter, Series, ChartFrame, ProcessRow, ProcessTable,
-    CardInfo, SmallCard, SideItem,
+    CardInfo, SmallCard, SideItem, PerfGraph, PerfChart,
+    InfoItem, InfoRow, InfoList, InfoTree,
+    IconButton, LanColumn, LanRow, LanTable,
 } from "widgets.slint";
 
 // Re-exported so Rust can set the kit's Theme and our colors.
-export { Theme, MonitorColors, ProcessRow, CardInfo }
+export { Theme, MonitorColors, ProcessRow, CardInfo, PerfGraph, InfoItem, InfoRow, LanColumn, LanRow }
 
 // Everything the Summary page shows besides the two lists. Rust fills it in
 // once per update (see monitor.rs); the strings are already formatted and the
@@ -25,6 +27,12 @@ export struct Summary {
     mem-text: string,
     swap-fraction: float,
     swap-text: string,
+    gpu-fraction: float,
+    gpu-available: bool,
+    gpu-text: string,
+    power-fraction: float,
+    power-available: bool,
+    power-text: string,
     temp-fraction: float,
     temp-available: bool,
     temp-text: string,
@@ -85,6 +93,47 @@ export component MainWindow inherits Window {
     in property <Summary> summary;
     in property <[ProcessRow]> processes: [];
     in property <[CardInfo]> cards: [];
+    // The Performance page.
+    in property <[PerfGraph]> perf-cores: [];
+    in property <[PerfGraph]> perf-gpu: [];
+    in property <[PerfGraph]> perf-npu: [];
+    in property <string> perf-cores-title: "CPU CORES";
+    in property <string> perf-gpu-title: "GPU ENGINES";
+    in property <string> perf-npu-title: "NPU";
+    // The System Info page (see info_page.rs).
+    in property <[InfoItem]> info-items: [];
+    in property <int> info-selected: -1;
+    in property <string> info-title: "";
+    in property <[InfoRow]> info-rows: [];
+    // "Loading…", an error, or "" when the rows are the whole story.
+    in property <string> info-status: "";
+    callback info-select(int);
+    callback info-toggle(int);
+    callback info-reload();
+    // The Network page (see lan_page.rs).
+    in property <[string]> lan-interfaces: [];
+    in-out property <int> lan-iface-index: 0;
+    in-out property <string> lan-from: "";
+    in-out property <string> lan-to: "";
+    in property <[LanColumn]> lan-columns: [];
+    in property <[LanRow]> lan-rows: [];
+    in property <float> lan-table-width: 0;
+    in property <bool> lan-scanning: false;
+    // What the scan is doing, or why it couldn't start.
+    in property <string> lan-status: "";
+    in property <string> lan-range-text: "";
+    callback lan-opened();
+    callback lan-iface-selected(int);
+    callback lan-scan();
+    callback lan-clear();
+    callback lan-sort(int);
+    callback lan-move-column(int, float);
+    // The page on show: 0 Summary, 1 Performance, 2 System Info, 3 Network.
+    in-out property <int> page: 0;
+    // The Performance page's cores in a grid of at most 8 columns, with the
+    // rows as even as can be (18 cores: 3 rows of 6).
+    property <int> core-rows: ceil(root.perf-cores.length / 8);
+    property <int> core-cols: root.core-rows == 0 ? 1 : ceil(root.perf-cores.length / root.core-rows);
     in property <[SchemeInfo]> schemes: [];
     in property <int> scheme-index: 0;
     callback scheme-selected(int);
@@ -179,12 +228,36 @@ export component MainWindow inherits Window {
                     horizontal-alignment: center;
                 }
                 Rectangle { height: 8px; }
-                SideItem { text: "Summary"; selected: true; }
-                SideItem { text: "Performance"; enabled: false; }
+                SideItem {
+                    text: "Summary";
+                    selected: root.page == 0;
+                    clicked => { root.page = 0; }
+                }
+                SideItem {
+                    text: "Performance";
+                    selected: root.page == 1;
+                    clicked => { root.page = 1; }
+                }
                 SideItem { text: "Processes"; enabled: false; }
-                SideItem { text: "System Info"; enabled: false; }
+                SideItem {
+                    text: "System Info";
+                    selected: root.page == 2;
+                    clicked => {
+                        root.page = 2;
+                        if root.info-selected < 0 {
+                            root.info-select(0);
+                        }
+                    }
+                }
                 SideItem { text: "Disks"; enabled: false; }
-                SideItem { text: "Network"; enabled: false; }
+                SideItem {
+                    text: "Network";
+                    selected: root.page == 3;
+                    clicked => {
+                        root.page = 3;
+                        root.lan-opened();
+                    }
+                }
                 Rectangle { vertical-stretch: 1; }
                 Image {
                     source: root.app-icon;
@@ -259,7 +332,7 @@ export component MainWindow inherits Window {
         Rectangle { width: 1px; background: MonitorColors.separator; }
 
         // ---- The Summary page ---------------------------------------------
-        VerticalLayout {
+        if root.page == 0: VerticalLayout {
             horizontal-stretch: 1;
             padding: 14px;
             spacing: 12px;
@@ -286,10 +359,13 @@ export component MainWindow inherits Window {
                             spacing: 10px;
                             vertical-stretch: 1;
                             for meter[k] in [0, 1, 2, 3]: VerticalLayout {
+                                horizontal-stretch: 1;
+                                preferred-width: 0px;
+                                min-width: 0px;
                                 spacing: 4px;
                                 Text {
-                                    text: k == 0 ? "CPU" : k == 1 ? "Memory" : k == 2 ? "Swap" : "Temp";
-                                    color: k == 0 ? MonitorColors.c-cpu : k == 1 ? MonitorColors.c-memory
+                                    text: k == 0 ? "CPU" : k == 1 ? "GPU" : k == 2 ? "Power" : "Temp";
+                                    color: k == 0 ? MonitorColors.c-cpu : k == 1 ? MonitorColors.c-gpu
                                         : k == 2 ? MonitorColors.c-swap : MonitorColors.c-temp;
                                     font-size: 0.8rem;
                                     font-weight: 700;
@@ -297,18 +373,19 @@ export component MainWindow inherits Window {
                                 }
                                 LedMeter {
                                     vertical-stretch: 1;
-                                    value: k == 0 ? root.summary.cpu-fraction : k == 1 ? root.summary.mem-fraction
-                                        : k == 2 ? root.summary.swap-fraction : root.summary.temp-fraction;
-                                    low-color: k == 0 ? MonitorColors.c-cpu : k == 1 ? MonitorColors.c-memory
+                                    value: k == 0 ? root.summary.cpu-fraction : k == 1 ? root.summary.gpu-fraction
+                                        : k == 2 ? root.summary.power-fraction : root.summary.temp-fraction;
+                                    low-color: k == 0 ? MonitorColors.c-cpu : k == 1 ? MonitorColors.c-gpu
                                         : k == 2 ? MonitorColors.c-swap : MonitorColors.c-temp;
-                                    high-color: k == 0 ? MonitorColors.c-cpu-hot : k == 1 ? MonitorColors.c-memory.brighter(0.5)
-                                        : k == 2 ? MonitorColors.c-swap.brighter(0.5) : #ff3b30;
-                                    available: k != 3 || root.summary.temp-available;
+                                    high-color: k == 0 ? MonitorColors.c-cpu-hot : k == 1 ? MonitorColors.c-gpu.brighter(0.5)
+                                        : k == 2 ? MonitorColors.c-swap.brighter(0.5) : MonitorColors.c-temp-hot;
+                                    available: k == 0 || (k == 1 && root.summary.gpu-available)
+                                        || (k == 2 && root.summary.power-available) || (k == 3 && root.summary.temp-available);
                                 }
                                 Text {
-                                    text: k == 0 ? root.summary.cpu-text : k == 1 ? root.summary.mem-text
-                                        : k == 2 ? root.summary.swap-text : root.summary.temp-text;
-                                    color: k == 0 ? MonitorColors.c-cpu : k == 1 ? MonitorColors.c-memory
+                                    text: k == 0 ? root.summary.cpu-text : k == 1 ? root.summary.gpu-text
+                                        : k == 2 ? root.summary.power-text : root.summary.temp-text;
+                                    color: k == 0 ? MonitorColors.c-cpu : k == 1 ? MonitorColors.c-gpu
                                         : k == 2 ? MonitorColors.c-swap : MonitorColors.c-temp;
                                     font-size: 0.85rem;
                                     font-weight: 700;
@@ -336,6 +413,7 @@ export component MainWindow inherits Window {
                         ChartFrame {
                             vertical-stretch: 1;
                             accent: MonitorColors.c-cpu;
+                            rows: 10;
                             left-top: "100%";
                             left-mid: "50%";
                             left-bottom: "0%";
@@ -348,12 +426,15 @@ export component MainWindow inherits Window {
                                 line: root.summary.cpu-line;
                                 area: root.summary.cpu-area;
                                 tone: MonitorColors.c-cpu;
+                                glow: false;
+                                fill: false;
                             }
                             Series {
                                 width: 100%;
                                 height: 100%;
                                 line: root.summary.temp-line;
                                 tone: MonitorColors.c-temp;
+                                glow: false;
                                 fill: false;
                             }
                         }
@@ -426,6 +507,8 @@ export component MainWindow inherits Window {
                                 line: root.summary.mem-line;
                                 area: root.summary.mem-area;
                                 tone: MonitorColors.c-memory;
+                                glow: false;
+                                fill: false;
                             }
                         }
                         HorizontalLayout {
@@ -443,6 +526,8 @@ export component MainWindow inherits Window {
                 height: 5.8rem;
                 for card in root.cards: SmallCard {
                     horizontal-stretch: 1;
+                    preferred-width: 0px;
+                    min-width: 0px;
                     info: card;
                 }
             }
@@ -452,6 +537,267 @@ export component MainWindow inherits Window {
                 color: Theme.muted-text;
                 font-size: 0.8rem;
                 overflow: elide;
+            }
+        }
+
+        // ---- The Performance page -----------------------------------------
+        // CPU cores at the top, then the GPU engines, then the NPUs.
+        if root.page == 1: VerticalLayout {
+            horizontal-stretch: 1;
+            padding: 14px;
+            spacing: 12px;
+
+            Text {
+                text: "Performance";
+                color: Theme.text;
+                font-size: 2rem;
+                height: 2.6rem;
+            }
+
+            Panel {
+                vertical-stretch: 3;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 8px;
+                    LedHeader { title: root.perf-cores-title; value: ""; }
+                    VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 8px;
+                        for r in root.core-rows: HorizontalLayout {
+                            spacing: 8px;
+                            for c in root.core-cols: Rectangle {
+                                property <int> index: r * root.core-cols + c;
+                                horizontal-stretch: 1;
+                                preferred-width: 0px;
+                                min-width: 0px;
+                                if self.index < root.perf-cores.length: PerfChart {
+                                    width: 100%;
+                                    height: 100%;
+                                    graph: root.perf-cores[parent.index];
+                                    tone: MonitorColors.c-cpu;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Panel {
+                vertical-stretch: 2;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 8px;
+                    LedHeader { title: root.perf-gpu-title; value: ""; }
+                    HorizontalLayout {
+                        vertical-stretch: 1;
+                        spacing: 8px;
+                        for g in root.perf-gpu: PerfChart {
+                            horizontal-stretch: 1;
+                            preferred-width: 0px;
+                            min-width: 0px;
+                            graph: g;
+                            tone: MonitorColors.c-gpu;
+                        }
+                    }
+                }
+            }
+
+            Panel {
+                vertical-stretch: 2;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 8px;
+                    LedHeader { title: root.perf-npu-title; value: ""; }
+                    if root.perf-npu.length == 0: Text {
+                        vertical-stretch: 1;
+                        text: "No NPU found";
+                        color: Theme.muted-text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    HorizontalLayout {
+                        vertical-stretch: 1;
+                        spacing: 8px;
+                        for n in root.perf-npu: PerfChart {
+                            horizontal-stretch: 1;
+                            preferred-width: 0px;
+                            min-width: 0px;
+                            graph: n;
+                            tone: MonitorColors.c-network;
+                        }
+                    }
+                }
+            }
+
+            Text {
+                text: root.summary.status;
+                color: Theme.muted-text;
+                font-size: 0.8rem;
+                overflow: elide;
+            }
+        }
+
+        // ---- The System Info page -----------------------------------------
+        // The sections on the left, the chosen one's tree on the right.
+        if root.page == 2: VerticalLayout {
+            horizontal-stretch: 1;
+            padding: 14px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                height: 2.6rem;
+                Text {
+                    text: "System Info";
+                    color: Theme.text;
+                    font-size: 2rem;
+                    horizontal-stretch: 1;
+                }
+                Button {
+                    text: "Reload";
+                    enabled: root.info-selected >= 0;
+                    clicked => { root.info-reload(); }
+                }
+            }
+
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 12px;
+                Panel {
+                    width: 15rem;
+                    InfoList {
+                        x: 8px;
+                        y: 6px;
+                        width: parent.width - 16px;
+                        height: parent.height - 12px;
+                        items: root.info-items;
+                        selected: root.info-selected;
+                        select(i) => { root.info-select(i); }
+                    }
+                }
+                Panel {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 8px;
+                        LedHeader { title: root.info-title; value: ""; }
+                        if root.info-status != "": Text {
+                            vertical-stretch: root.info-rows.length == 0 ? 1 : 0;
+                            text: root.info-status;
+                            color: Theme.muted-text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        if root.info-rows.length > 0: InfoTree {
+                            vertical-stretch: 1;
+                            rows: root.info-rows;
+                            toggle(i) => { root.info-toggle(i); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- The Network page ---------------------------------------------
+        // A scan of the devices on one interface's LAN.
+        if root.page == 3: VerticalLayout {
+            horizontal-stretch: 1;
+            padding: 14px;
+            spacing: 10px;
+
+            HorizontalLayout {
+                height: 2.6rem;
+                spacing: 8px;
+                Text {
+                    text: "Network";
+                    color: Theme.text;
+                    font-size: 2rem;
+                    vertical-alignment: center;
+                }
+                Rectangle { width: 1rem; }
+                IconButton {
+                    y: (parent.height - self.height) / 2;
+                    label: "Start Scan";
+                    commands: "M 4 2.5 L 13.5 8 L 4 13.5 Z";
+                    tone: MonitorColors.c-cpu;
+                    enabled: !root.lan-scanning && root.lan-interfaces.length > 0;
+                    clicked => { root.lan-scan(); }
+                }
+                IconButton {
+                    y: (parent.height - self.height) / 2;
+                    label: "Clear Results";
+                    filled: false;
+                    commands: "M 2.5 4 L 13.5 4 M 6 4 L 6 2 L 10 2 L 10 4 M 3.8 4 L 4.6 14 L 11.4 14 L 12.2 4 M 6.6 6.5 L 6.9 11.5 M 9.4 6.5 L 9.1 11.5";
+                    enabled: !root.lan-scanning && root.lan-rows.length > 0;
+                    clicked => { root.lan-clear(); }
+                }
+                Rectangle { width: 0.5rem; }
+                ComboBox {
+                    y: (parent.height - self.height) / 2;
+                    min-width: 16rem;
+                    accessible-label: "Interface";
+                    model: root.lan-interfaces;
+                    current-index <=> root.lan-iface-index;
+                    enabled: !root.lan-scanning;
+                    selected => { root.lan-iface-selected(self.current-index); }
+                }
+                Text {
+                    text: "From";
+                    color: Theme.muted-text;
+                    vertical-alignment: center;
+                }
+                LineEdit {
+                    y: (parent.height - self.height) / 2;
+                    width: 9rem;
+                    accessible-label: "From IP";
+                    text <=> root.lan-from;
+                    enabled: !root.lan-scanning;
+                    accepted => { root.lan-scan(); }
+                }
+                Text {
+                    text: "To";
+                    color: Theme.muted-text;
+                    vertical-alignment: center;
+                }
+                LineEdit {
+                    y: (parent.height - self.height) / 2;
+                    width: 9rem;
+                    accessible-label: "To IP";
+                    text <=> root.lan-to;
+                    enabled: !root.lan-scanning;
+                    accepted => { root.lan-scan(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+
+            Panel {
+                vertical-stretch: 1;
+                LanTable {
+                    x: 1px;
+                    y: 1px;
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
+                    columns: root.lan-columns;
+                    rows: root.lan-rows;
+                    total-width: root.lan-table-width;
+                    sort(c) => { root.lan-sort(c); }
+                    move-column(from, x) => { root.lan-move-column(from, x); }
+                }
+            }
+
+            HorizontalLayout {
+                Text {
+                    text: root.lan-status != "" ? root.lan-status : root.lan-range-text;
+                    color: Theme.muted-text;
+                    font-size: 0.85rem;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: "Devices seen: " + root.lan-rows.length;
+                    color: Theme.muted-text;
+                    font-size: 0.85rem;
+                }
             }
         }
     }
@@ -516,7 +862,7 @@ export component MainWindow inherits Window {
             Text { text: "Processes shown"; color: Theme.text; vertical-alignment: center; }
             ComboBox {
                 horizontal-stretch: 1;
-                model: ["5", "10", "17"];
+                model: ["5", "10", "20"];
                 current-index <=> root.settings-top-index;
             }
         }

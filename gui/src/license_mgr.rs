@@ -8,6 +8,8 @@
 use glowingcat_rust_kit as kit;
 use serde::{Deserialize, Serialize};
 
+use manxmonitor_core::lanscan::{self, Column};
+
 use crate::license::LICENSE_SALT;
 
 /// The settings file: the kit's shared fields plus [`Prefs`].
@@ -19,7 +21,7 @@ pub const NAG_EVERY: u64 = 10;
 /// The choices for how often the page updates, in milliseconds.
 pub const INTERVALS_MS: [u64; 3] = [1000, 2000, 5000];
 /// The choices for how many processes the table shows.
-pub const TOP_COUNTS: [usize; 3] = [5, 10, 17];
+pub const TOP_COUNTS: [usize; 3] = [5, 10, 20];
 
 /// The expected 16-character license key for an email address.
 #[cfg(test)]
@@ -54,6 +56,23 @@ pub struct Prefs {
     /// How many processes the table shows (one of [`TOP_COUNTS`]).
     #[serde(default = "default_top")]
     pub top_n: usize,
+    /// The Network page's columns, left to right, by id (see
+    /// `manxmonitor_core::lanscan::Column::id`).
+    #[serde(default = "default_lan_columns")]
+    pub lan_columns: Vec<String>,
+    /// The column the Network page is sorted by, and which way.
+    #[serde(default = "default_lan_sort")]
+    pub lan_sort: String,
+    #[serde(default)]
+    pub lan_sort_descending: bool,
+}
+
+fn default_lan_columns() -> Vec<String> {
+    Column::ALL.iter().map(|c| c.id().to_string()).collect()
+}
+
+fn default_lan_sort() -> String {
+    Column::Ipv4.id().to_string()
 }
 
 fn default_scheme() -> String {
@@ -79,6 +98,13 @@ impl kit::AppSettings for Prefs {
             .to_string();
         self.refresh_ms = INTERVALS_MS[interval_index(self.refresh_ms)];
         self.top_n = TOP_COUNTS[top_index(self.top_n)];
+        self.lan_columns = lanscan::column_order(&self.lan_columns)
+            .iter()
+            .map(|c| c.id().to_string())
+            .collect();
+        if Column::from_id(&self.lan_sort).is_none() {
+            self.lan_sort = default_lan_sort();
+        }
     }
 }
 
@@ -105,7 +131,7 @@ mod tests {
         let s = Settings::from_json("{}");
         assert_eq!(s.color_scheme, "Neon");
         assert_eq!(s.refresh_ms, 1000);
-        assert_eq!(s.top_n, 17);
+        assert_eq!(s.top_n, 20);
         assert!(s.theme_is_dark());
     }
 
@@ -119,7 +145,25 @@ mod tests {
         let s = Settings::from_json(r#"{"color_scheme": "Plaid", "refresh_ms": 0, "top_n": 99}"#);
         assert_eq!(s.color_scheme, "Neon");
         assert_eq!(s.refresh_ms, 1000);
-        assert_eq!(s.top_n, 17);
+        assert_eq!(s.top_n, 20);
+    }
+
+    #[test]
+    fn the_network_columns_and_sort_are_kept_whole() {
+        let s = Settings::from_json("{}");
+        assert_eq!(s.lan_columns[0], "ipv4");
+        assert_eq!(s.lan_columns.len(), 9);
+        assert_eq!(
+            (s.lan_sort.as_str(), s.lan_sort_descending),
+            ("ipv4", false)
+        );
+        let s = Settings::from_json(
+            r#"{"lan_columns": ["vendor", "nope", "ipv4"], "lan_sort": "x", "lan_sort_descending": true}"#,
+        );
+        assert_eq!(&s.lan_columns[..2], ["vendor", "ipv4"]);
+        assert_eq!(s.lan_columns.len(), 9, "unknown dropped, missing added");
+        assert_eq!(s.lan_sort, "ipv4");
+        assert!(s.lan_sort_descending);
     }
 
     #[test]

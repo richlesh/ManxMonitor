@@ -32,6 +32,20 @@ pub fn celsius(value: f32) -> String {
     format!("{value:.1} °C")
 }
 
+/// A power draw: `850 mW` below a watt, else `1.7 W`.
+pub fn watts(value: f32) -> String {
+    let v = if value.is_finite() {
+        value.max(0.0)
+    } else {
+        0.0
+    };
+    if v < 1.0 {
+        format!("{:.0} mW", v * 1000.0)
+    } else {
+        format!("{v:.1} W")
+    }
+}
+
 /// A time span: `45s`, `12m 5s`, `3h 4m`, `2d 3h`.
 pub fn uptime(secs: u64) -> String {
     let (d, h, m, s) = (secs / 86_400, secs / 3600 % 24, secs / 60 % 60, secs % 60);
@@ -49,6 +63,14 @@ pub fn uptime(secs: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn power_reads_in_milliwatts_below_a_watt() {
+        assert_eq!(watts(0.0246), "25 mW");
+        assert_eq!(watts(1.7285), "1.7 W");
+        assert_eq!(watts(f32::NAN), "0 mW");
+        assert_eq!(watts(-1.0), "0 mW");
+    }
 
     #[test]
     fn sizes_use_binary_units() {

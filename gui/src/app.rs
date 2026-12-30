@@ -28,8 +28,8 @@ struct Shared {
 
 /// The persisted settings, the dialog snapshots used to revert live previews on
 /// Cancel, and the sampling thread's controls.
-struct Controller {
-    settings: Settings,
+pub(crate) struct Controller {
+    pub(crate) settings: Settings,
     shared: Arc<Shared>,
     /// Theme (dark?) captured when the Settings dialog opened.
     theme_before_settings: bool,
@@ -113,6 +113,10 @@ fn build_window(
     }));
 
     window.set_app_version(SharedString::from(env!("CARGO_PKG_VERSION")));
+    // Apple calls its NPU the Neural Engine.
+    if cfg!(target_os = "macos") {
+        window.set_perf_npu_title("NEURAL ENGINE".into());
+    }
     if let Some(icon) = load_app_icon() {
         window.set_app_icon(icon.clone());
         window.set_window_icon(icon);
@@ -144,6 +148,8 @@ fn build_window(
     );
 
     wire_callbacks(&window, &ctrl);
+    crate::info_page::init(&window);
+    crate::lan_page::init(&window, &ctrl);
     Ok((window, ctrl))
 }
 
@@ -182,6 +188,16 @@ fn apply_update(w: &MainWindow, update: Update) {
     w.set_summary(update.summary);
     w.set_processes(ModelRc::new(VecModel::from(update.processes)));
     w.set_cards(ModelRc::new(VecModel::from(update.cards)));
+    let graphs = |g: Vec<crate::monitor::Graph>| {
+        let g: Vec<PerfGraph> = g
+            .into_iter()
+            .map(crate::monitor::Graph::into_slint)
+            .collect();
+        ModelRc::new(VecModel::from(g))
+    };
+    w.set_perf_cores(graphs(update.perf.cores));
+    w.set_perf_gpu(graphs(update.perf.gpu));
+    w.set_perf_npu(graphs(update.perf.npu));
 }
 
 /// Register every UI callback against the controller.
@@ -340,7 +356,9 @@ fn apply_scheme(w: &MainWindow, index: usize) {
     colors.set_cpu(color(s.cpu));
     colors.set_cpu_hot(color(s.cpu_hot));
     colors.set_memory(color(s.memory));
+    colors.set_gpu(color(s.gpu));
     colors.set_swap(color(s.swap));
+    colors.set_temp_hot(color(s.temp_hot));
     colors.set_temp(color(s.temp));
     colors.set_network(color(s.network));
     colors.set_disk(color(s.disk));
@@ -472,7 +490,7 @@ mod tests {
     use crate::monitor::Monitor;
     use glowingcat_rust_kit as kit;
     use i_slint_backend_testing::ElementHandle;
-    use manxmonitor_core::{ProcessInfo, Snapshot};
+    use manxmonitor_core::{ProcessInfo, Reading, Snapshot, Unit};
     use slint::Model;
 
     /// A window on default settings, with settings saved to a throwaway home.
@@ -500,7 +518,22 @@ mod tests {
     }
 
     fn snapshot() -> Snapshot {
+        let r = |name: &str, value| Reading {
+            name: name.into(),
+            unit: Unit::Percent,
+            value,
+            lines: Vec::new(),
+        };
         Snapshot {
+            cpu_cores: vec![12.0, 34.0, 56.0],
+            gpu_engines: vec![
+                r("Renderer", Some(21.0)),
+                r("Tiler", None),
+                r("Video Encoder", Some(0.0)),
+                r("Video Decoder", Some(7.0)),
+                r("Media Scaler", Some(0.0)),
+            ],
+            npus: vec![r("Test NPU", Some(15.0))],
             cpu_percent: 42.0,
             cpu_count: 8,
             mem_total: 16 << 30,
@@ -509,6 +542,8 @@ mod tests {
             swap_total: 0,
             swap_used: 0,
             temperature_c: Some(61.0),
+            gpu_percent: Some(33.0),
+            power_watts: Some(48.0),
             net_rx_per_sec: 1000,
             net_tx_per_sec: 500,
             disk_total: 100,
@@ -545,8 +580,132 @@ mod tests {
         assert_eq!(w.get_cards().row_count(), 4);
         assert!(shown(&w, "quietproc"), "the table shows the process");
         assert!(shown(&w, "TOP 2 CPU PROCESSES"));
-        assert!(!shown(&w, "n/a"), "this snapshot has a temperature");
+        assert!(!shown(&w, "n/a"), "every meter has a reading");
+        assert!(shown(&w, "33%") && shown(&w, "48 W"));
         assert!(shown(&w, "61.0 °C"));
+    }
+
+    #[test]
+    fn the_performance_page_shows_cores_engines_and_npus() {
+        let (w, _c, _home) = window();
+        apply_update(&w, Monitor::new().update(&snapshot(), 1000));
+        assert!(!shown(&w, "Core 1"), "the Summary page is on show");
+        press(&w, "Performance");
+        assert_eq!(w.get_page(), 1);
+        for label in [
+            "Core 1",
+            "Core 3",
+            "56%",
+            "Renderer",
+            "21%",
+            "Tiler",
+            "Video Encoder",
+            "Video Decoder",
+            "7%",
+            "Media Scaler",
+            "Test NPU",
+            "15%",
+        ] {
+            assert!(shown(&w, label), "{label}");
+        }
+        assert!(shown(&w, "n/a"), "the tiler can't be read");
+        assert!(
+            !shown(&w, "TOP 2 CPU PROCESSES"),
+            "the Summary page is hidden"
+        );
+        press(&w, "Summary");
+        assert!(shown(&w, "TOP 2 CPU PROCESSES"));
+        press(&w, "Processes");
+        assert_eq!(w.get_page(), 0, "pages not built yet do nothing");
+    }
+
+    #[test]
+    fn the_system_info_page_lists_sections_and_opens_and_closes_groups() {
+        let (w, _c, _home) = window();
+        crate::info_page::tests::fake(&w);
+        press(&w, "System Info");
+        assert_eq!(w.get_page(), 2);
+        assert_eq!(w.get_info_selected(), 0, "the first section is chosen");
+        assert_eq!(w.get_info_title(), "HARDWARE OVERVIEW");
+        assert!(shown(&w, "USB") && shown(&w, "Network"));
+        crate::info_page::tests::exercise(&w);
+    }
+
+    #[test]
+    fn the_network_page_sorts_reorders_and_remembers_its_table() {
+        let (w, c, _home) = window();
+        press(&w, "Network");
+        assert_eq!(w.get_page(), 3);
+        assert!(shown(&w, "Start Scan") && shown(&w, "Clear Results"));
+        assert!(shown(&w, "From IP") && shown(&w, "To IP"));
+        assert!(shown(&w, "IPv4 Address") && shown(&w, "Identification"));
+        crate::lan_page::tests::exercise(&w, &c);
+        // A new window comes back with the saved order and sort.
+        drop(w);
+        let (w2, _c2) = build_window(Settings::load()).unwrap();
+        let cols = w2.get_lan_columns();
+        assert_eq!(cols.row_data(2).unwrap().title, "IPv4 Address");
+        let vendor = (0..cols.row_count()).find(|&i| cols.row_data(i).unwrap().title == "Vendor");
+        assert_eq!(cols.row_data(vendor.unwrap()).unwrap().sort, 2);
+    }
+
+    /// Press at the middle of the element labelled `label`, move by `dx`,
+    /// and release, as a mouse would.
+    fn drag(w: &MainWindow, label: &str, dx: f32) {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let e = ElementHandle::find_by_accessible_label(w, label)
+            .next()
+            .unwrap_or_else(|| panic!("nothing labelled {label}"));
+        let (p, size) = (e.absolute_position(), e.size());
+        let at = |x: f32| {
+            slint::LogicalPosition::new(p.x + size.width / 2.0 + x, p.y + size.height / 2.0)
+        };
+        let win = w.window();
+        let button = PointerEventButton::Left;
+        win.dispatch_event(WindowEvent::PointerMoved { position: at(0.0) });
+        win.dispatch_event(WindowEvent::PointerPressed {
+            position: at(0.0),
+            button,
+        });
+        for step in 1..=4 {
+            win.dispatch_event(WindowEvent::PointerMoved {
+                position: at(dx * step as f32 / 4.0),
+            });
+        }
+        win.dispatch_event(WindowEvent::PointerReleased {
+            position: at(dx),
+            button,
+        });
+    }
+
+    #[test]
+    fn the_network_headings_sort_on_click_and_move_on_drag() {
+        let (w, c, _home) = window();
+        press(&w, "Network");
+        let title = |i: usize| w.get_lan_columns().row_data(i).unwrap().title.to_string();
+        let sorted = |i: usize| w.get_lan_columns().row_data(i).unwrap().sort;
+        assert_eq!(sorted(0), 1, "IPv4 ascending at first");
+        drag(&w, "MAC Address", 0.0); // a click
+        assert_eq!(sorted(2), 1);
+        assert_eq!(sorted(0), 0);
+        drag(&w, "MAC Address", 0.0);
+        assert_eq!(sorted(2), 2, "a second click: descending");
+        // Drag MAC Address left, onto IPv4 Address.
+        let ipv4 = ElementHandle::find_by_accessible_label(&w, "IPv4 Address")
+            .next()
+            .unwrap();
+        let mac = ElementHandle::find_by_accessible_label(&w, "MAC Address")
+            .next()
+            .unwrap();
+        let dx = ipv4.absolute_position().x - mac.absolute_position().x;
+        drag(&w, "MAC Address", dx);
+        assert_eq!(
+            (title(0), title(1)),
+            ("MAC Address".into(), "IPv4 Address".into())
+        );
+        assert_eq!(sorted(0), 2, "a drag doesn't change the sort");
+        assert_eq!(c.borrow().settings.lan_columns[0], "mac");
+        assert_eq!(c.borrow().settings.lan_sort, "mac");
     }
 
     #[test]

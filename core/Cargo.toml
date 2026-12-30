@@ -10,3 +10,25 @@ description = "ManxMonitor's data side: system samples, history and chart paths 
 
 [dependencies]
 sysinfo.workspace = true
+# Reading system_profiler, lsblk, ip and PowerShell output (see info.rs).
+serde_json.workspace = true
+# The LAN scan (see lanscan/): MAC vendors from the IEEE registry, built
+# in (MIT); and UDP sockets that can pick the interface multicast leaves by.
+oui-data = "0.2"
+socket2 = "0.5"
+
+# IOKit readings on macOS (GPU use, system power; see macos.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation-sys = "0.8"
+
+# NVIDIA GPU use on Linux (NVML, loaded at run time; see linux.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+nvml-wrapper = "0.13"
+
+# GPU engine counters (PDH) and NPU discovery (DXCore) on Windows; see windows.rs.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_DXCore",
+    "Win32_System_Performance",
+] }

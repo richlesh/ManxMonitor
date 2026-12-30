@@ -13,7 +13,9 @@ export global MonitorColors {
     in property <color> cpu: #7dff4f;
     in property <color> cpu-hot: #ffe600;
     in property <color> memory: #ff2bd6;
+    in property <color> gpu: #2f8bff;
     in property <color> swap: #b44cff;
+    in property <color> temp-hot: #ff3b30;
     in property <color> temp: #ffb000;
     in property <color> network: #2fa4ff;
     in property <color> disk: #3ddc6b;
@@ -23,7 +25,9 @@ export global MonitorColors {
     out property <color> c-cpu: Theme.dark ? cpu : cpu.darker(0.35);
     out property <color> c-cpu-hot: Theme.dark ? cpu-hot : cpu-hot.darker(0.35);
     out property <color> c-memory: Theme.dark ? memory : memory.darker(0.3);
+    out property <color> c-gpu: Theme.dark ? gpu : gpu.darker(0.3);
     out property <color> c-swap: Theme.dark ? swap : swap.darker(0.3);
+    out property <color> c-temp-hot: Theme.dark ? temp-hot : temp-hot.darker(0.35);
     out property <color> c-temp: Theme.dark ? temp : temp.darker(0.35);
     out property <color> c-network: Theme.dark ? network : network.darker(0.3);
     out property <color> c-disk: Theme.dark ? disk : disk.darker(0.4);

@@ -46,6 +46,8 @@ tempfile = "3"
 name = "ManxMonitor"
 slug = "manxmonitor"
 bundle_id = "com.manxmonitor.gui"
+# Local Network permission for the LAN scan (see packaging/Info-extra.plist).
+info_plist_extra = "packaging/Info-extra.plist"
 
 [package.metadata.deb]
 section = "utils"

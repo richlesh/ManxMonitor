@@ -8,6 +8,8 @@
 )]
 
 mod app;
+mod info_page;
+mod lan_page;
 mod license;
 mod license_mgr;
 #[cfg(target_os = "macos")]

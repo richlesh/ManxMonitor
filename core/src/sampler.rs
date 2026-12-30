@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use crate::accel::Reading;
 use sysinfo::{Components, Disks, Networks, ProcessesToUpdate, System};
 
 /// One process in the busiest-processes list.
@@ -29,6 +30,16 @@ pub struct Snapshot {
     pub swap_used: u64,
     /// The hottest sensor, when the OS exposes any.
     pub temperature_c: Option<f32>,
+    /// GPU use, 0 to 100 (macOS only for now).
+    pub gpu_percent: Option<f32>,
+    /// Whole-system power draw in watts (macOS only for now).
+    pub power_watts: Option<f32>,
+    /// Each logical CPU's use, 0 to 100.
+    pub cpu_cores: Vec<f32>,
+    /// The GPU engines, in [`crate::accel::GPU_ENGINES`] order.
+    pub gpu_engines: Vec<Reading>,
+    /// One reading per NPU (Neural Engine); empty when there is none.
+    pub npus: Vec<Reading>,
     pub net_rx_per_sec: u64,
     pub net_tx_per_sec: u64,
     /// The disk holding the root folder (`/` or the system drive).
@@ -94,6 +105,9 @@ pub struct Sampler {
     components: Components,
     disks: Disks,
     top_n: usize,
+    #[cfg(target_os = "macos")]
+    power: crate::macos::Power,
+    accel: crate::accel::Accel,
     last: Instant,
     samples: u64,
 }
@@ -111,6 +125,9 @@ impl Sampler {
             components: Components::new_with_refreshed_list(),
             disks: Disks::new_with_refreshed_list(),
             top_n,
+            #[cfg(target_os = "macos")]
+            power: Default::default(),
+            accel: Default::default(),
             last: Instant::now(),
             samples: 0,
         }
@@ -177,6 +194,16 @@ impl Sampler {
             })
             .unwrap_or((0, 0));
 
+        let (engines, npus) = self.accel.read();
+        #[cfg(target_os = "macos")]
+        let (gpu_percent, power_watts) = (engines.device, self.power.watts());
+        // Elsewhere the Summary page's GPU meter shows the renderer (3D) engine.
+        #[cfg(not(target_os = "macos"))]
+        let (gpu_percent, power_watts) = (
+            engines.renderer.as_ref().map(crate::accel::Engine::value),
+            None,
+        );
+
         Snapshot {
             cpu_percent: self.system.global_cpu_usage().clamp(0.0, 100.0),
             cpu_count,
@@ -191,6 +218,16 @@ impl Sampler {
                     .iter()
                     .filter_map(|c| c.temperature()),
             ),
+            gpu_percent,
+            power_watts,
+            cpu_cores: self
+                .system
+                .cpus()
+                .iter()
+                .map(|c| c.cpu_usage().clamp(0.0, 100.0))
+                .collect(),
+            gpu_engines: engines.readings(crate::accel::UNITS),
+            npus,
             net_rx_per_sec: per_sec(rx),
             net_tx_per_sec: per_sec(tx),
             disk_total,
@@ -263,5 +300,8 @@ mod tests {
             .windows(2)
             .all(|w| w[0].cpu_percent >= w[1].cpu_percent));
         assert!(s.uptime_secs > 0);
+        assert_eq!(s.cpu_cores.len(), s.cpu_count);
+        assert!(s.cpu_cores.iter().all(|c| (0.0..=100.0).contains(c)));
+        assert_eq!(s.gpu_engines.len(), crate::accel::GPU_ENGINES.len());
     }
 }

@@ -1,0 +1,17 @@
+    <!-- The Network page's LAN scan: macOS asks the user for Local Network
+         access with this text, and hides MAC addresses until it is given. -->
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>ManxMonitor scans your local network to list the devices on it.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_ndi._tcp</string>
+        <string>_device-info._tcp</string>
+        <string>_airplay._tcp</string>
+        <string>_raop._tcp</string>
+        <string>_googlecast._tcp</string>
+        <string>_companion-link._tcp</string>
+        <string>_hap._tcp</string>
+        <string>_ipp._tcp</string>
+        <string>_printer._tcp</string>
+        <string>_smb._tcp</string>
+    </array>

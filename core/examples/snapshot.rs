@@ -6,6 +6,9 @@ use manxmonitor_core::{format, Sampler};
 fn main() {
     let mut sampler = Sampler::new(8);
     std::thread::sleep(std::time::Duration::from_secs(1));
+    // The second sample has a full interval for the engine counters.
+    sampler.sample();
+    std::thread::sleep(std::time::Duration::from_secs(1));
     let s = sampler.sample();
     println!(
         "CPU {} of {} cores",
@@ -39,6 +42,11 @@ fn main() {
         s.process_count,
         format::uptime(s.uptime_secs)
     );
+    let cores: Vec<String> = s.cpu_cores.iter().map(|c| format!("{c:.0}")).collect();
+    println!("Cores % {}", cores.join(" "));
+    for r in s.gpu_engines.iter().chain(&s.npus) {
+        println!("{:<16} {:?} {:?}", r.name, r.value, r.unit);
+    }
     for p in &s.processes {
         println!(
             "{:>7} {:<28} {:>6} {:>10}",
