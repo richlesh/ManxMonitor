@@ -8,6 +8,7 @@
 )]
 
 mod app;
+mod diagnostics;
 mod info_page;
 mod lan_page;
 mod license;

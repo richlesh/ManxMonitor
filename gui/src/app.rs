@@ -171,6 +171,7 @@ fn build_window(
     crate::lan_page::init(&window, &ctrl);
     crate::proc_page::init(&window, &ctrl);
     crate::storage_page::init(&window, &ctrl);
+    crate::diagnostics::init(&window);
     Ok((window, ctrl))
 }
 
@@ -1152,6 +1153,25 @@ mod tests {
         c.borrow_mut().settings.license_key = license_mgr::expected_key(email);
         switch(20);
         assert!(!w.get_show_splash(), "never once licensed");
+    }
+
+    #[test]
+    fn send_diagnostic_report_says_it_is_preparing_the_report() {
+        let (w, _c, home) = window();
+        std::fs::create_dir(home.path().join("Downloads")).unwrap();
+        w.invoke_send_diagnostics();
+        assert!(w.get_show_notice() && w.get_notice_busy());
+        assert!(shown(&w, "Preparing the Diagnostic Report"));
+        // A second click while it works does nothing.
+        w.invoke_send_diagnostics();
+        assert!(w.get_notice_busy());
+        // The report lands in the (test) Downloads folder.
+        let dir = home.path().join("Downloads");
+        let start = std::time::Instant::now();
+        while std::fs::read_dir(&dir).unwrap().next().is_none() {
+            assert!(start.elapsed() < Duration::from_secs(20), "no report");
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 
     #[test]

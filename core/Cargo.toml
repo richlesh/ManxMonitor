@@ -20,16 +20,24 @@ socket2 = "0.5"
 # IOKit readings on macOS (GPU use, system power; see macos.rs).
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation-sys = "0.8"
+# A new email with the diagnostic report attached (NSSharingService; see
+# mail.rs). The versions GlowingCatRustKit already uses.
+objc2 = "0.5.2"
+objc2-foundation = { version = "0.2.2", features = ["NSString", "NSArray", "NSURL"] }
+objc2-app-kit = { version = "0.2.2", features = ["NSSharingService"] }
 
 # NVIDIA GPU use on Linux (NVML, loaded at run time; see linux.rs).
 [target.'cfg(target_os = "linux")'.dependencies]
 nvml-wrapper = "0.13"
 
-# GPU engine counters (PDH) and NPU discovery (DXCore) on Windows; see windows.rs.
+# GPU engine counters (PDH) and NPU discovery (DXCore) on Windows; see
+# windows.rs. Simple MAPI for a new email with an attachment; see mail.rs.
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_DXCore",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Mapi",
     "Win32_System_Performance",
     "Win32_System_Power",
     "Win32_System_Diagnostics_ToolHelp",

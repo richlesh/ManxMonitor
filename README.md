@@ -52,6 +52,11 @@ Platforms: Linux (x64, arm64), Windows (x64, arm64) and macOS (arm64).
   drag a heading to move the column and its edge to resize it; the order,
   widths and sort are remembered. No
   admin rights are needed.
+- **Diagnostic report**: **Help > Send Diagnostic Report…** saves a text
+  report (a checklist of the meters and graphs that read n/a, the OS,
+  hardware, drivers and what each reading source answered; no serial
+  numbers, addresses or names) and opens a new email to support with it
+  attached (macOS sharing service, Windows Simple MAPI, Linux `xdg-email`).
 - **Color schemes**: Neon, Ocean, Amber, Sunset and Mono, and Mono in one
   color each (Red, Orange, Yellow, Lime, Green, Teal, Cyan, Blue, Purple,
   Magenta and Pink), from the **Colors**
@@ -97,6 +102,8 @@ ManxMonitor/
 │       ├── storage.rs     # volumes and mount points, used and free space
 │       ├── info.rs        # System Info sections and Network Overview
 │       ├── lanscan/       # the LAN scan: probes, DNS wire format, table model
+│       ├── diagnostics.rs # the diagnostic report
+│       ├── mail.rs        # a new email with an attachment
 │       └── format.rs      # sizes, rates, percentages, uptimes
 ├── gui/                  # the Slint desktop app
 │   ├── build.rs          # compiles ui/app.slint; license salt; Windows resources
@@ -107,6 +114,7 @@ ManxMonitor/
 │       ├── monitor.rs     # Summary and CPU/GPU/NPU page models
 │       ├── proc_page.rs   # Processes page
 │       ├── storage_page.rs # Storage page
+│       ├── diagnostics.rs # Help > Send Diagnostic Report
 │       ├── info_page.rs   # System Info page
 │       ├── lan_page.rs    # Network page
 │       ├── schemes.rs     # color schemes

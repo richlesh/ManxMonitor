@@ -368,6 +368,84 @@ fn meter_watts(values: &[(String, f64)]) -> Option<f32> {
     (!meters.is_empty()).then(|| (meters.iter().sum::<f64>() / 1000.0) as f32)
 }
 
+/// What each reading source answered, for the diagnostic report.
+#[cfg(target_os = "windows")]
+pub fn diagnostics() -> Vec<(String, String)> {
+    use windows::core::w;
+    let mut out = Vec::new();
+    let list = |v: Vec<String>| {
+        if v.is_empty() {
+            "none".to_string()
+        } else {
+            v.join(", ")
+        }
+    };
+    match os::Counters::gpu().as_mut().and_then(os::Counters::read) {
+        None => out.push(("PDH GPU Engine counters".into(), "not available".into())),
+        Some(values) => {
+            let mut kinds: Vec<String> = values
+                .iter()
+                .filter_map(|(n, _)| parse_instance(n).map(|i| i.kind))
+                .collect();
+            kinds.sort();
+            kinds.dedup();
+            let mut luids: Vec<String> = values
+                .iter()
+                .filter_map(|(n, _)| parse_instance(n).map(|i| i.luid))
+                .collect();
+            luids.sort();
+            luids.dedup();
+            out.push((
+                "PDH GPU Engine counters".into(),
+                format!("{} instances", values.len()),
+            ));
+            out.push(("  engine types".into(), list(kinds)));
+            out.push(("  adapters (LUID)".into(), list(luids)));
+        }
+    }
+    let npus: Vec<String> = os::npus()
+        .into_iter()
+        .map(|(luid, name)| format!("{name} ({luid})"))
+        .collect();
+    out.push(("DXCore NPUs".into(), list(npus)));
+    for (label, path) in [
+        (
+            "PDH Thermal Zone High Precision Temperature",
+            w!("\\Thermal Zone Information(*)\\High Precision Temperature"),
+        ),
+        (
+            "PDH Thermal Zone Temperature",
+            w!("\\Thermal Zone Information(*)\\Temperature"),
+        ),
+        ("PDH Power Meter", w!("\\Power Meter(*)\\Power")),
+    ] {
+        let v = match os::Counters::open(path) {
+            None => "not available".into(),
+            Some(mut c) => {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                list(
+                    c.read()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|(n, v)| format!("{n} = {v:.1}"))
+                        .collect(),
+                )
+            }
+        };
+        out.push((label.into(), v));
+    }
+    out.push((
+        "Battery (CallNtPowerInformation)".into(),
+        match os::battery() {
+            None => "not available".into(),
+            Some((present, discharging, rate)) => {
+                format!("present {present}, discharging {discharging}, rate {rate} mW")
+            }
+        },
+    ));
+    out
+}
+
 /// Temperature and power, read without admin rights.
 #[cfg(target_os = "windows")]
 pub struct Sensors {

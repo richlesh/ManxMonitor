@@ -319,9 +319,21 @@ On macOS the menus are in the system menu bar. On Windows and Linux they are at 
 | **ManxMonitor** | About ManxMonitor, Settings… (**Cmd+,** on macOS), Quit (**Cmd+Q** on macOS) |
 | **File** (macOS) | Close Window (**Cmd+W**) |
 | **Edit** | Cut, Copy, Paste, Select All, for the text fields of the Network page and the dialogs |
-| **Help** | License Key… |
+| **Help** | License Key…, Send Diagnostic Report… |
 
 ![About ManxMonitor](assets/about_dialog.png)
+
+### Send Diagnostic Report
+
+If a meter or graph reads **n/a** and you'd like to know why, choose **Help > Send Diagnostic Report…**. ManxMonitor reads the computer for a few seconds and saves a text report in your Downloads folder (`ManxMonitor-Diagnostics-<date>-<time>.txt`). It then opens a new message to support@glowingcat.com in your email program with the report attached. Add which graphs read n/a and what you were doing, then send it. Nothing is sent until you send it.
+
+The report starts with a checklist of every meter and graph, with **[x]** next to each one that reads n/a. It goes on to the operating system, processor, memory, GPUs and their drivers, NPUs, temperature sensors, batteries and power meters, and what each source ManxMonitor reads answered. It holds no serial numbers, network addresses, computer name or user name. Click **Show Report** to see the file before you send it.
+
+If ManxMonitor can't attach the report itself, it opens a message without the attachment and shows the file, so you can attach it:
+
+- **macOS:** the default email program attaches the report.
+- **Windows:** the report is attached by programs that support Simple MAPI, such as classic Outlook and Thunderbird. The new Outlook and the Mail app don't; for those, attach the file yourself.
+- **Linux:** the report is attached for Thunderbird, Evolution, KMail and Claws Mail (through `xdg-email`).
 
 ---
 
@@ -371,7 +383,7 @@ ManxMonitor is built with Rust and Slint. Intel Macs can run the ARM64 build und
 
 | Problem | What to do |
 |---------|-----------|
-| A meter reads **n/a** | The computer doesn't report that reading. Power is measured on macOS, on Linux and Windows laptops running on battery, and on Windows computers with a power meter; temperature needs a sensor the operating system can read. |
+| A meter reads **n/a** | The computer doesn't report that reading. Power is measured on macOS, on Linux and Windows laptops running on battery, and on Windows computers with a power meter; temperature needs a sensor the operating system can read. To find out why, send a diagnostic report (**Help > Send Diagnostic Report…**). |
 | The GPU reads **n/a** on a Linux board with an Arm Mali GPU | The panthor and panfrost drivers count GPU use only while profiling is on. Switch it on with `echo 3 \| sudo tee /sys/class/drm/card0/device/profiling` (panfrost: `echo 1`; use the card whose driver is panthor or panfrost). It lasts until the next restart. To keep it on, put the line `w /sys/class/drm/card0/device/profiling - - - - 3` in `/etc/tmpfiles.d/gpu-profiling.conf`. |
 | GPU numbers look low or jump to 0 | Close other system monitors (another copy of ManxMonitor, or a menu-bar monitor) that read the GPU at the same time. |
 | The Network table has no MAC addresses (macOS) | Allow ManxMonitor under **System Settings > Privacy & Security > Local Network**, then scan again. |

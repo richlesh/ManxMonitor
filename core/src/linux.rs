@@ -267,6 +267,235 @@ fn battery_watts(
     Some((uw / 1e6) as f32)
 }
 
+/// The kernel modules that drive GPUs and NPUs, for the diagnostic report.
+const ACCEL_MODULES: [&str; 18] = [
+    "i915",
+    "xe",
+    "amdgpu",
+    "radeon",
+    "nouveau",
+    "nvidia",
+    "panthor",
+    "panfrost",
+    "lima",
+    "mali_kbase",
+    "msm",
+    "v3d",
+    "vc4",
+    "etnaviv",
+    "asahi",
+    "intel_vpu",
+    "amdxdna",
+    "rocket",
+];
+
+/// What each reading source answered, for the diagnostic report.
+pub fn diagnostics() -> Vec<(String, String)> {
+    let read = |p: &Path| fs::read_to_string(p).map(|s| s.trim().to_string()).ok();
+    let mut out = Vec::new();
+    let os = fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let pretty = os
+        .lines()
+        .find_map(|l| l.strip_prefix("PRETTY_NAME="))
+        .map(|v| v.trim_matches('"').to_string())
+        .unwrap_or_else(|| "unknown".into());
+    out.push(("Distribution".into(), pretty));
+    for var in ["XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP"] {
+        out.push((
+            var.into(),
+            std::env::var(var).unwrap_or_else(|_| "unset".into()),
+        ));
+    }
+
+    // GPUs: the driver of each card and whether it can report busy time.
+    let cards = gpu_devices();
+    out.push(("DRM cards (/sys/class/drm)".into(), cards.len().to_string()));
+    for dev in &cards {
+        let card = dev
+            .parent()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut info = format!("driver {}", or_none(&driver_of(dev)));
+        if let (Some(v), Some(d)) = (read(&dev.join("vendor")), read(&dev.join("device"))) {
+            info += &format!(", PCI {v}:{d}");
+        }
+        if let Some(p) = read(&dev.join("profiling")) {
+            info += &format!(", profiling {p}");
+        }
+        if let Some(b) = read(&dev.join("gpu_busy_percent")) {
+            info += &format!(", gpu_busy_percent {b}");
+        }
+        out.push((format!("  {card}"), info));
+    }
+    let mut keys: HashMap<String, usize> = HashMap::new();
+    for c in drm_clients().values() {
+        for k in c.engines.keys() {
+            *keys
+                .entry(format!("{} {k}", or_none(&c.driver)))
+                .or_default() += 1;
+        }
+    }
+    let mut keys: Vec<String> = keys
+        .into_iter()
+        .map(|(k, n)| format!("{k} ({n})"))
+        .collect();
+    keys.sort();
+    out.push((
+        "DRM clients of your processes".into(),
+        drm_clients().len().to_string(),
+    ));
+    out.push((
+        "  engine counters (driver engine (clients))".into(),
+        if keys.is_empty() {
+            "none".into()
+        } else {
+            keys.join(", ")
+        },
+    ));
+    #[cfg(target_os = "linux")]
+    out.push((
+        "NVML (NVIDIA)".into(),
+        match nvml_wrapper::Nvml::init() {
+            Ok(n) => format!(
+                "driver {}, {} GPUs",
+                n.sys_driver_version().unwrap_or_default(),
+                n.device_count().unwrap_or(0)
+            ),
+            Err(e) => format!("not loaded ({e})"),
+        },
+    ));
+
+    // NPUs.
+    let npus = npu_devices();
+    out.push(("NPUs (/sys/class/accel)".into(), npus.len().to_string()));
+    for d in &npus {
+        out.push((
+            "  NPU".into(),
+            format!(
+                "driver {}, npu_busy_time_us {}",
+                or_none(&driver_of(d)),
+                if d.join("npu_busy_time_us").exists() {
+                    "yes"
+                } else {
+                    "no"
+                }
+            ),
+        ));
+    }
+
+    // Kernel modules.
+    let modules = fs::read_to_string("/proc/modules").unwrap_or_default();
+    let loaded: Vec<&str> = modules
+        .lines()
+        .filter_map(|l| l.split_whitespace().next())
+        .filter(|m| ACCEL_MODULES.contains(m))
+        .collect();
+    out.push((
+        "GPU and NPU kernel modules".into(),
+        if loaded.is_empty() {
+            "none".into()
+        } else {
+            loaded.join(", ")
+        },
+    ));
+
+    // Power: batteries and other supplies.
+    for e in sorted_dir("/sys/class/power_supply") {
+        let files: Vec<&str> = ["power_now", "current_now", "voltage_now"]
+            .into_iter()
+            .filter(|f| e.join(f).exists())
+            .collect();
+        out.push((
+            format!("Power supply {}", name_of(&e)),
+            format!(
+                "type {}, status {}, {}",
+                read(&e.join("type")).unwrap_or_default(),
+                read(&e.join("status")).unwrap_or_else(|| "-".into()),
+                if files.is_empty() {
+                    "no draw readings".into()
+                } else {
+                    files.join(", ")
+                }
+            ),
+        ));
+    }
+
+    // Sensors.
+    for h in sorted_dir("/sys/class/hwmon") {
+        let mut kinds: HashMap<&str, usize> = HashMap::new();
+        for f in fs::read_dir(&h).into_iter().flatten().flatten() {
+            let n = f.file_name().to_string_lossy().into_owned();
+            for k in ["temp", "power", "energy", "curr", "in", "fan"] {
+                if n.starts_with(k) && n.ends_with("_input") {
+                    *kinds.entry(k).or_default() += 1;
+                }
+            }
+        }
+        let mut kinds: Vec<String> = kinds.iter().map(|(k, n)| format!("{n} {k}")).collect();
+        kinds.sort();
+        out.push((
+            format!("hwmon {}", read(&h.join("name")).unwrap_or_default()),
+            if kinds.is_empty() {
+                "no inputs".into()
+            } else {
+                kinds.join(", ")
+            },
+        ));
+    }
+    let zones: Vec<String> = sorted_dir("/sys/class/thermal")
+        .iter()
+        .filter(|z| name_of(z).starts_with("thermal_zone"))
+        .filter_map(|z| read(&z.join("type")))
+        .collect();
+    out.push((
+        "Thermal zones".into(),
+        if zones.is_empty() {
+            "none".into()
+        } else {
+            zones.join(", ")
+        },
+    ));
+    let caps: Vec<String> = sorted_dir("/sys/class/powercap")
+        .iter()
+        .map(|p| name_of(p))
+        .collect();
+    out.push((
+        "Powercap (RAPL; root only)".into(),
+        if caps.is_empty() {
+            "none".into()
+        } else {
+            caps.join(", ")
+        },
+    ));
+    out
+}
+
+fn or_none(s: &str) -> &str {
+    if s.is_empty() {
+        "none"
+    } else {
+        s
+    }
+}
+
+fn name_of(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn sorted_dir(dir: &str) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    v.sort();
+    v
+}
+
 /// The Performance page's GPU engines and NPUs.
 pub struct Accel {
     clients: HashMap<(String, u64), Client>,

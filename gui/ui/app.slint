@@ -139,6 +139,16 @@ export component MainWindow inherits Window {
     in-out property <string> proc-filter: "";
     in property <string> proc-status: "";
     in property <int> proc-selected-count: 0;
+    // Help > Send Diagnostic Report: a notice of what happened, with a
+    // button to show the saved report while one exists.
+    callback send-diagnostics();
+    in property <bool> show-notice: false;
+    in property <string> notice-title: "";
+    in property <string> notice-text: "";
+    in property <bool> notice-busy: false;
+    in property <bool> notice-has-file: false;
+    callback notice-ok();
+    callback notice-show-file();
     in property <bool> show-stop-confirm: false;
     in property <string> stop-confirm-title: "";
     in property <string> stop-confirm-text: "";
@@ -248,6 +258,7 @@ export component MainWindow inherits Window {
         Menu {
             title: "Help";
             MenuItem { title: "License Key…"; activated => { root.open-license(); } }
+            MenuItem { title: "Send Diagnostic Report…"; activated => { root.send-diagnostics(); } }
         }
     }
 
@@ -970,6 +981,49 @@ export component MainWindow inherits Window {
 
     // ---- Dialogs ---------------------------------------------------------
     // Asks before stopping processes: it can't be undone.
+    if root.show-notice: DialogScrim {
+        dismiss => { if !root.notice-busy { root.notice-ok(); } }
+        Rectangle {
+            width: 30rem;
+            height: notice-card.preferred-height;
+            background: Theme.card-bg;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Theme.border;
+            notice-card := VerticalLayout {
+                padding: 18px;
+                spacing: 12px;
+                Text {
+                    text: root.notice-title;
+                    color: Theme.text;
+                    font-size: 1.15rem;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.notice-text;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    if root.notice-has-file: Button {
+                        text: "Show Report";
+                        enabled: !root.notice-busy;
+                        clicked => { root.notice-show-file(); }
+                    }
+                    Button {
+                        text: "OK";
+                        primary: true;
+                        enabled: !root.notice-busy;
+                        clicked => { root.notice-ok(); }
+                    }
+                }
+            }
+        }
+    }
+
     if root.show-stop-confirm: DialogScrim {
         dismiss => { root.proc-stop-cancel(); }
         Rectangle {

@@ -677,6 +677,73 @@ impl Reports {
     }
 }
 
+/// What each reading source answered, for the diagnostic report.
+pub fn diagnostics() -> Vec<(String, String)> {
+    let yes_no = |b: bool| if b { "yes" } else { "no" }.to_string();
+    let pc = |v: Option<f32>| v.map_or("no value".into(), |v| format!("{v:.0}%"));
+    let mut out = Vec::new();
+    let accelerators = services(b"IOAccelerator\0");
+    out.push((
+        "IOKit IOAccelerator services".into(),
+        accelerators.len().to_string(),
+    ));
+    let gpus = gpu_stats([
+        "Device Utilization %",
+        "Renderer Utilization %",
+        "Tiler Utilization %",
+    ]);
+    out.push((
+        "  with PerformanceStatistics (GPU meter, Renderer, Tiler)".into(),
+        gpus.len().to_string(),
+    ));
+    for (i, [device, renderer, tiler]) in gpus.iter().enumerate() {
+        out.push((
+            format!("  GPU {i}"),
+            format!(
+                "device {}, renderer {}, tiler {}",
+                pc(*device),
+                pc(*renderer),
+                pc(*tiler)
+            ),
+        ));
+    }
+    let battery = services(b"AppleSmartBattery\0");
+    out.push((
+        "AppleSmartBattery (laptop battery)".into(),
+        yes_no(!battery.is_empty()),
+    ));
+    let telemetry = battery
+        .first()
+        .is_some_and(|b| property(b, "PowerTelemetryData").is_some());
+    out.push(("  PowerTelemetryData".into(), yes_no(telemetry)));
+    out.push((
+        "  battery power".into(),
+        battery_watts().map_or("no value".into(), |w| format!("{w:.1} W")),
+    ));
+    let smc = Smc::open();
+    out.push(("SMC connection".into(), yes_no(smc.is_some())));
+    out.push((
+        "  PSTR (system power)".into(),
+        smc.as_ref()
+            .and_then(Smc::system_watts)
+            .map_or("no value".into(), |w| format!("{w:.1} W")),
+    ));
+    out.push((
+        "IOReport library (video engines, Media Scaler, Neural Engine)".into(),
+        yes_no(IoReportLib::load().is_some()),
+    ));
+    let reports = Reports::open();
+    out.push((
+        "  Energy Model channels".into(),
+        yes_no(reports.as_ref().is_some_and(|r| r.energy.is_some())),
+    ));
+    out.push((
+        "  SOC Floor channels".into(),
+        yes_no(reports.as_ref().is_some_and(|r| r.floor.is_some())),
+    ));
+    out
+}
+
 /// The Performance page's GPU engines and Neural Engines.
 #[derive(Default)]
 pub struct Accel {

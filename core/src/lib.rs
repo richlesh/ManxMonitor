@@ -12,14 +12,18 @@
 //! * [`lanscan`]: the Network page's scan of the devices on a LAN.
 //! * [`procs`]: the Processes page's process tree, filter and Stop.
 //! * [`storage`]: the Storage page's volumes and their space.
+//! * [`diagnostics`]: the diagnostic report (Help > Send Diagnostic Report).
+//! * [`mail`]: a new email with a file attached, in the user's email program.
 //! * [`format`]: sizes, rates, percentages and uptimes as short strings.
 
 pub mod accel;
 pub mod chart;
+pub mod diagnostics;
 pub mod format;
 pub mod history;
 pub mod info;
 pub mod lanscan;
+pub mod mail;
 // The Linux and Windows parsers are unit-tested on every OS.
 #[cfg(any(target_os = "linux", test))]
 pub mod linux;
