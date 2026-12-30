@@ -252,6 +252,7 @@ fn apply_update(w: &MainWindow, update: Update) {
     };
     w.set_perf_cores(graphs(update.perf.cores));
     w.set_perf_gpu(graphs(update.perf.gpu));
+    w.set_perf_gpu_note(update.perf.gpu_note);
     w.set_perf_npu(graphs(update.perf.npu));
 }
 
@@ -637,6 +638,7 @@ mod tests {
             uptime_secs: 100,
             all_processes: None,
             volumes: None,
+            gpu_note: None,
         }
     }
 
@@ -746,6 +748,20 @@ mod tests {
                 .fold(0.0, f32::max);
             assert!(right > 1200.0, "{page}: reaches {right} of 1280");
         }
+    }
+
+    #[test]
+    fn a_known_reason_for_na_gpu_graphs_is_shown() {
+        let (w, _c, _home) = window();
+        let mut snap = snapshot();
+        let note = "The Mali GPU (panthor driver) counts its use only while profiling is on.";
+        snap.gpu_note = Some(note.into());
+        apply_update(&w, Monitor::new().update(&snap, 1000));
+        press(&w, "CPU/GPU/NPU");
+        assert!(shown(&w, note));
+        snap.gpu_note = None;
+        apply_update(&w, Monitor::new().update(&snap, 1000));
+        assert!(!shown(&w, note));
     }
 
     #[test]

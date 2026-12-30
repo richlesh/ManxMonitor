@@ -333,7 +333,7 @@ If ManxMonitor can't attach the report itself, it opens a message without the at
 
 - **macOS:** the default email program attaches the report.
 - **Windows:** the report is attached by programs that support Simple MAPI, such as classic Outlook and Thunderbird. The new Outlook and the Mail app don't; for those, attach the file yourself.
-- **Linux:** the report is attached for Thunderbird, Evolution, KMail and Claws Mail (through `xdg-email`).
+- **Linux:** the report is attached for Thunderbird (and Betterbird), Evolution, KMail and Claws Mail.
 
 ---
 
@@ -366,8 +366,8 @@ ManxMonitor is built with Rust and Slint. Intel Macs can run the ARM64 build und
 
 **Linux:**
 - Intel, AMD, Arm Mali (panthor and panfrost drivers), Qualcomm Adreno and Raspberry Pi GPU engines are measured from the GPU use of your own programs, so GPU work by other users is not counted. NVIDIA GPUs are read through the NVIDIA driver (NVML) when it is installed.
-- Arm Mali GPUs report their use only while the driver's profiling is switched on; until then the GPU meter and graphs read **n/a**. See [Troubleshooting](#troubleshooting).
-- Power is the battery's draw while a laptop runs on battery. Desktops, boards without a battery, and laptops on mains power read **n/a**.
+- Arm Mali GPUs report their use only while the driver's profiling is switched on; until then the GPU meter and graphs read **n/a**, and the GPU Engines panel shows the command that switches it on. See [Troubleshooting](#troubleshooting).
+- Power is the battery's draw while a laptop runs on battery, or a board's own system power meter where it has one (such as Radxa's). Other desktops and boards, and laptops on mains power, read **n/a**.
 - Intel NPUs report how busy they are; other NPUs are listed but read **n/a**.
 - The DHCP client ID is known only when NetworkManager runs the interface.
 

@@ -93,6 +93,9 @@ pub fn report(app: &str, version: &str, snapshot: &Snapshot, when: &str) -> Stri
     let _ = writeln!(t, "{missing} of {} read n/a.\n", checks.len());
     t.push_str(&checklist_text(&checks));
     let _ = writeln!(t);
+    if let Some(note) = &snapshot.gpu_note {
+        let _ = writeln!(t, "Note: {note}\n");
+    }
 
     section(&mut t, "System");
     pairs(&mut t, &system(snapshot));

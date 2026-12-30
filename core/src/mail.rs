@@ -8,8 +8,10 @@
 //!   Thunderbird and other desktop clients provide. It shows the message
 //!   and returns when the user sends or closes it, so call it off the UI
 //!   thread.
-//! * Linux: `xdg-email --attach`, which attaches for Thunderbird,
-//!   Evolution, KMail and Claws Mail and otherwise opens a plain message.
+//! * Linux: Thunderbird's own `-compose` when it is the default email
+//!   program (`xdg-email` hands it a `mailto:` link, and Thunderbird drops
+//!   attachments from those), else `xdg-email --attach` (Evolution, KMail,
+//!   Claws Mail).
 //!
 //! When none of these works, [`fallback`] opens a `mailto:` message (which
 //! can't carry an attachment) and shows the file so the user can attach it.
@@ -176,12 +178,67 @@ mod os {
     }
 }
 
+/// Thunderbird's `-compose` argument. Its values are in single quotes, so
+/// any in the text become typographic ones; `format=2` is plain text, which
+/// keeps the body's line breaks.
+pub fn thunderbird_compose(to: &str, subject: &str, body: &str, file: &Path) -> String {
+    let q = |s: &str| s.replace('\'', "\u{2019}");
+    let path = file.to_string_lossy();
+    let url = format!("file://{}", encode(&path, b"/"));
+    format!(
+        "to='{}',subject='{}',body='{}',attachment='{}',format=2",
+        q(to),
+        q(subject),
+        q(body),
+        url
+    )
+}
+
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod os {
     use std::path::Path;
+    use std::process::Command;
+
+    /// Whether the default `mailto:` handler is Thunderbird.
+    fn thunderbird_is_default() -> bool {
+        Command::new("xdg-mime")
+            .args(["query", "default", "x-scheme-handler/mailto"])
+            .output()
+            .map(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .to_ascii_lowercase()
+                    .contains("thunderbird")
+            })
+            .unwrap_or(false)
+    }
+
+    /// Start Thunderbird with a new message: the installed program, else
+    /// the Flatpak.
+    fn thunderbird(arg: &str) -> Result<(), String> {
+        let tries: [(&str, &[&str]); 3] = [
+            ("thunderbird", &[]),
+            ("betterbird", &[]),
+            ("flatpak", &["run", "org.mozilla.Thunderbird"]),
+        ];
+        let mut last = String::new();
+        for (program, pre) in tries {
+            match Command::new(program)
+                .args(pre)
+                .args(["-compose", arg])
+                .spawn()
+            {
+                Ok(_) => return Ok(()),
+                Err(e) => last = format!("{program}: {e}"),
+            }
+        }
+        Err(last)
+    }
 
     pub fn compose(to: &str, subject: &str, body: &str, file: &Path) -> Result<(), String> {
-        let status = std::process::Command::new("xdg-email")
+        if thunderbird_is_default() {
+            return thunderbird(&super::thunderbird_compose(to, subject, body, file));
+        }
+        let status = Command::new("xdg-email")
             .arg("--subject")
             .arg(subject)
             .arg("--body")
@@ -202,6 +259,22 @@ mod os {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thunderbird_gets_a_plain_text_message_with_the_file() {
+        let a = thunderbird_compose(
+            "support@glowingcat.com",
+            "Report",
+            "ManxMonitor's graphs, one\ntwo",
+            Path::new("/home/me/Downloads/My Report.txt"),
+        );
+        assert_eq!(
+            a,
+            "to='support@glowingcat.com',subject='Report',\
+             body='ManxMonitor\u{2019}s graphs, one\ntwo',\
+             attachment='file:///home/me/Downloads/My%20Report.txt',format=2"
+        );
+    }
 
     #[test]
     fn mailto_urls_are_percent_encoded() {

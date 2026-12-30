@@ -39,6 +39,9 @@ pub struct Snapshot {
     pub cpu_cores: Vec<f32>,
     /// The GPU engines, in [`crate::accel::GPU_ENGINES`] order.
     pub gpu_engines: Vec<Reading>,
+    /// Why the GPU graphs read "n/a" and how to fix it, when that is known
+    /// (Linux: a Mali GPU with profiling off).
+    pub gpu_note: Option<String>,
     /// One reading per NPU (Neural Engine); empty when there is none.
     pub npus: Vec<Reading>,
     pub net_rx_per_sec: u64,
@@ -272,6 +275,10 @@ impl Sampler {
             process_count,
             uptime_secs: System::uptime(),
             volumes: self.volumes.then(crate::storage::volumes),
+            #[cfg(target_os = "linux")]
+            gpu_note: crate::linux::gpu_note(),
+            #[cfg(not(target_os = "linux"))]
+            gpu_note: None,
             all_processes: self.all_processes.then(|| {
                 if self.users.is_none() || self.samples % 60 == 0 {
                     self.users = Some(sysinfo::Users::new_with_refreshed_list());

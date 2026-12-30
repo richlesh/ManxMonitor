@@ -14,8 +14,9 @@
 //! * NPUs: every `/sys/class/accel` device. Intel NPUs report busy time in
 //!   `npu_busy_time_us`; others are listed but read "n/a".
 //!
-//! * Power: the batteries' draw while discharging (`/sys/class/power_supply`).
-//!   Desktops and boards without a battery read "n/a".
+//! * Power: the batteries' draw while discharging (`/sys/class/power_supply`),
+//!   else a whole-board hwmon power meter (`system_power` on Radxa boards).
+//!   Other machines read "n/a".
 //!
 //! Only panfrost (`vertex-tiler`) and v3d (`bin`) report a tiler engine;
 //! elsewhere it is "n/a". On Intel GPUs encoding and decoding run on the
@@ -233,6 +234,31 @@ fn read_u64(path: &Path) -> Option<u64> {
 /// (`power_now`, or `current_now` times `voltage_now`). On mains power a
 /// battery's numbers are its charging, not the machine's draw, so `None`.
 pub fn power_watts() -> Option<f32> {
+    battery_power().or_else(board_power)
+}
+
+/// A whole-board power meter: a hwmon sensor whose name says it measures
+/// the system (Radxa's `system_power`). Other hwmon power sensors measure
+/// one part (a GPU, a USB-C port) and aren't used.
+fn board_power() -> Option<f32> {
+    for h in sorted_dir("/sys/class/hwmon") {
+        let name = fs::read_to_string(h.join("name")).unwrap_or_default();
+        if !is_system_meter(&name) {
+            continue;
+        }
+        if let Some(uw) = read_u64(&h.join("power1_input")) {
+            return Some(uw as f32 / 1e6);
+        }
+    }
+    None
+}
+
+fn is_system_meter(name: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    n.contains("system") && n.contains("power") || n == "sys_power" || n == "board_power"
+}
+
+fn battery_power() -> Option<f32> {
     let supplies = fs::read_dir("/sys/class/power_supply").ok()?;
     let mut total = None;
     for s in supplies.flatten() {
@@ -265,6 +291,30 @@ fn battery_watts(
     let n = |s: &str| s.trim().parse::<f64>().ok().map(f64::abs);
     let uw = n(power_uw).or_else(|| Some(n(current_ua)? * n(voltage_uv)? / 1e6))?;
     Some((uw / 1e6) as f32)
+}
+
+/// Why the GPU graphs read "n/a" when a Mali driver could report its use
+/// but has profiling off, with the command that switches it on.
+pub fn gpu_note() -> Option<String> {
+    gpu_devices().iter().find_map(|dev| {
+        let (driver, on) = match driver_of(dev).as_str() {
+            "panthor" => ("panthor", 3),
+            "panfrost" => ("panfrost", 1),
+            _ => return None,
+        };
+        (read_u64(&dev.join("profiling")) == Some(0)).then(|| {
+            let card = dev
+                .parent()
+                .and_then(|c| c.file_name())
+                .map(|c| c.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "card0".into());
+            format!(
+                "The Mali GPU ({driver} driver) counts its use only while profiling is on. \
+                 To switch it on until the next restart, run: \
+                 echo {on} | sudo tee /sys/class/drm/{card}/device/profiling"
+            )
+        })
+    })
 }
 
 /// The kernel modules that drive GPUs and NPUs, for the diagnostic report.
@@ -434,6 +484,9 @@ pub fn diagnostics() -> Vec<(String, String)> {
         }
         let mut kinds: Vec<String> = kinds.iter().map(|(k, n)| format!("{n} {k}")).collect();
         kinds.sort();
+        if let Some(uw) = read_u64(&h.join("power1_input")) {
+            kinds.push(format!("power1 {:.2} W", uw as f64 / 1e6));
+        }
         out.push((
             format!("hwmon {}", read(&h.join("name")).unwrap_or_default()),
             if kinds.is_empty() {
@@ -739,6 +792,15 @@ mod tests {
         )
         .unwrap();
         assert!(off.engines.is_empty());
+    }
+
+    #[test]
+    fn only_whole_system_hwmon_meters_count_as_the_power_draw() {
+        assert!(is_system_meter("system_power\n"));
+        assert!(is_system_meter("board_power"));
+        assert!(!is_system_meter("typec_port0"), "one USB-C port");
+        assert!(!is_system_meter("amdgpu"), "one GPU");
+        assert!(!is_system_meter("ucsi_source_psy_pmic_glink.ucsi.01"));
     }
 
     #[test]

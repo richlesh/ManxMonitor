@@ -101,6 +101,8 @@ export component MainWindow inherits Window {
     in property <[PerfGraph]> perf-npu: [];
     in property <string> perf-cores-title: "CPU CORES";
     in property <string> perf-gpu-title: "GPU ENGINES";
+    // Why the GPU graphs read n/a, when that is known (empty otherwise).
+    in property <string> perf-gpu-note: "";
     in property <string> perf-npu-title: "NPU";
     // The System Info page (see info_page.rs).
     in property <[InfoItem]> info-items: [];
@@ -659,6 +661,12 @@ export component MainWindow inherits Window {
                     padding: 10px;
                     spacing: 8px;
                     LedHeader { title: root.perf-gpu-title; value: ""; }
+                    if root.perf-gpu-note != "": Text {
+                        text: root.perf-gpu-note;
+                        color: Theme.muted-text;
+                        font-size: 0.85rem;
+                        wrap: word-wrap;
+                    }
                     if root.perf-gpu.length > 0: HorizontalLayout {
                         vertical-stretch: 1;
                         spacing: 8px;

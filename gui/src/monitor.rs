@@ -30,6 +30,8 @@ pub struct Update {
 pub struct Perf {
     pub cores: Vec<Graph>,
     pub gpu: Vec<Graph>,
+    /// Why the GPU graphs read n/a, when that is known.
+    pub gpu_note: SharedString,
     pub npu: Vec<Graph>,
 }
 
@@ -372,6 +374,7 @@ impl Monitor {
             // Small core charts are all 0–100%; no label needed.
             cores: self.cores.graphs(&cores, ""),
             gpu: self.gpu.graphs(&snap.gpu_engines, "100%"),
+            gpu_note: snap.gpu_note.clone().unwrap_or_default().into(),
             npu: self.npu.graphs(&snap.npus, "100%"),
         };
 
@@ -441,6 +444,7 @@ mod tests {
             uptime_secs: 3 * 3600,
             all_processes: None,
             volumes: None,
+            gpu_note: None,
         }
     }
 
