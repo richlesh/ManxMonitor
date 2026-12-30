@@ -748,6 +748,53 @@ mod tests {
     }
 
     #[test]
+    fn eight_cores_are_two_rows_of_four() {
+        let (w, _c, _home) = window();
+        let mut snap = snapshot();
+        snap.cpu_cores = vec![10.0; 8];
+        apply_update(&w, Monitor::new().update(&snap, 1000));
+        press(&w, "CPU/GPU/NPU");
+        let at = |label: &str| {
+            let e = ElementHandle::find_by_accessible_label(&w, label)
+                .next()
+                .unwrap_or_else(|| panic!("{label}"));
+            e.absolute_position()
+        };
+        let (one, four, five) = (at("Core 1"), at("Core 4"), at("Core 5"));
+        assert_eq!(one.y, four.y, "cores 1 to 4 on one row");
+        assert!(
+            five.y > one.y && five.x == one.x,
+            "core 5 starts the second row"
+        );
+    }
+
+    #[test]
+    fn the_performance_page_fills_the_window_like_on_windows() {
+        let (w, _c, _home) = window();
+        let mut snap = snapshot();
+        w.set_use_slint_menubar(true);
+        // Six cores, two lines per engine (two GPUs), the tiler n/a, no NPU.
+        snap.cpu_cores = vec![7.0, 1.0, 0.0, 0.0, 0.0, 0.0];
+        for e in &mut snap.gpu_engines {
+            if e.value.is_some() {
+                e.lines = vec![("a".into(), 0.0), ("b".into(), 0.0)];
+            }
+        }
+        snap.npus.clear();
+        let mut m = Monitor::new();
+        press(&w, "CPU/GPU/NPU");
+        for _ in 0..3 {
+            apply_update(&w, m.update(&snap, 1000));
+        }
+        press(&w, "Summary");
+        press(&w, "CPU/GPU/NPU");
+        let note = ElementHandle::find_by_accessible_label(&w, "No NPU found")
+            .next()
+            .expect("the note");
+        assert!(note.size().width > 800.0, "{:?}", note.size());
+    }
+
+    #[test]
     fn the_performance_page_fills_the_window_without_an_npu() {
         let (w, _c, _home) = window();
         let mut snap = snapshot();

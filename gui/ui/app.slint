@@ -163,9 +163,15 @@ export component MainWindow inherits Window {
     // Any change of page (the donation splash counts them).
     callback page-switched();
     changed page => { root.page-switched(); }
-    // The Performance page's cores in a grid of at most 8 columns, with the
-    // rows as even as can be (18 cores: 3 rows of 6).
-    property <int> core-rows: ceil(root.perf-cores.length / 8);
+    // The Performance page's cores in a grid whose charts are wider than
+    // tall. With r rows of n cores in an area W by H, a chart is W / (n / r)
+    // by H / r, so its width over its height is (W / H) r² / n. The cores
+    // panel is about 3.8 times as wide as tall (at the default window size;
+    // reading the real size would make the grid depend on itself). Take the
+    // fewest rows that give at least 1.2: 4 cores in 2 rows of 2, 8 in 2 of
+    // 4, 12 in 2 of 6, 18 in 3 of 6.
+    property <int> core-rows: root.perf-cores.length == 0 ? 0
+        : clamp(ceil(sqrt(1.2 / 3.8 * root.perf-cores.length)), 1, root.perf-cores.length);
     property <int> core-cols: root.core-rows == 0 ? 1 : ceil(root.perf-cores.length / root.core-rows);
     in property <[SchemeInfo]> schemes: [];
     in property <int> scheme-index: 0;

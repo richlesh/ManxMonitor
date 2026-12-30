@@ -8,6 +8,11 @@ import { MonitorColors } from "colors.slint";
 
 // A rounded panel that holds one part of the page.
 export component Panel inherits Rectangle {
+    // As wide as the page lets it be, whatever is inside: a layout's maximum
+    // width comes from its children, and one that is too small (an empty
+    // row has none) would otherwise narrow the page, and on Windows and
+    // Linux the window with it.
+    max-width: 100000px;
     background: MonitorColors.panel;
     border-radius: 10px;
     border-width: 1px;
@@ -215,6 +220,8 @@ export component PerfChart inherits Rectangle {
     in property <int> rows: 4;
     // The plot lines are a little brighter than the frame's color.
     property <color> line-tone: root.tone.brighter(0.25);
+    // See Panel.
+    max-width: 100000px;
     VerticalLayout {
         spacing: 3px;
         HorizontalLayout {
