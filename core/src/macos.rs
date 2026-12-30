@@ -443,13 +443,30 @@ fn joules_per(unit: &str) -> Option<f64> {
     }
 }
 
-/// The engine a channel belongs to: `AVE0` is ("AVE", 0).
+/// The engine a channel belongs to, and its number: `AVE0` is ("AVE", 0)
+/// and `ANE` alone (M1) is ("ANE", 0). On chips made of two dies (M1 and
+/// M2 Ultra) the second die's channels may start `DIE_1_`, and count from
+/// 100. A trailing ` Energy` is allowed.
 fn engine_of(channel: &str) -> Option<(&str, usize)> {
-    let digits = channel.trim_start_matches(|c: char| c.is_ascii_uppercase());
-    let prefix = &channel[..channel.len() - digits.len()];
-    (!prefix.is_empty() && !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()))
-        .then(|| digits.parse().ok().map(|n| (prefix, n)))
-        .flatten()
+    let mut name = channel.trim();
+    let mut die = 0;
+    if let Some(rest) = name.strip_prefix("DIE_") {
+        let (d, rest) = rest.split_once('_')?;
+        die = d.parse::<usize>().ok()?;
+        name = rest;
+    }
+    let name = name.strip_suffix(" Energy").unwrap_or(name);
+    let digits = name.trim_start_matches(|c: char| c.is_ascii_uppercase());
+    let prefix = &name[..name.len() - digits.len()];
+    if prefix.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let n = if digits.is_empty() {
+        0
+    } else {
+        digits.parse().ok()?
+    };
+    Some((prefix, die * 100 + n))
 }
 
 /// Energy used per engine since the previous sample.
@@ -459,6 +476,17 @@ struct EnergyDelta {
     scaler: Vec<(String, f64)>,
     /// Joules per Neural Engine, by its number.
     ane: Vec<(usize, f64)>,
+    /// Joules per video encoder and decoder channel (`AVE0`, `AVD`), for
+    /// chips without "SOC Floor" channels (M1).
+    encoder: Vec<(String, f64)>,
+    decoder: Vec<(String, f64)>,
+}
+
+fn add_to(list: &mut Vec<(String, f64)>, channel: &str, joules: f64) {
+    match list.iter_mut().find(|(c, _)| c == channel) {
+        Some((_, j)) => *j += joules,
+        None => list.push((channel.to_string(), joules)),
+    }
 }
 
 impl EnergyDelta {
@@ -467,10 +495,9 @@ impl EnergyDelta {
             return;
         };
         match prefix {
-            "MSR" => match self.scaler.iter_mut().find(|(c, _)| c == channel) {
-                Some((_, j)) => *j += joules,
-                None => self.scaler.push((channel.to_string(), joules)),
-            },
+            "MSR" => add_to(&mut self.scaler, channel, joules),
+            "AVE" => add_to(&mut self.encoder, channel, joules),
+            "AVD" => add_to(&mut self.decoder, channel, joules),
             "ANE" => match self.ane.iter_mut().find(|(i, _)| *i == n) {
                 Some((_, j)) => *j += joules,
                 None => self.ane.push((n, joules)),
@@ -741,6 +768,49 @@ pub fn diagnostics() -> Vec<(String, String)> {
         "  SOC Floor channels".into(),
         yes_no(reports.as_ref().is_some_and(|r| r.floor.is_some())),
     ));
+    // The channel names, which differ from chip to chip.
+    let mut names = Vec::new();
+    if let Some(r) = reports {
+        let Reports { lib, energy, .. } = r;
+        if let Some(mut sub) = energy {
+            sub.sample(&lib, |ch| unsafe {
+                // With its unit when it isn't one this app reads.
+                let name = string_of((lib.channel_name)(ch));
+                let unit = string_of((lib.unit_label)(ch));
+                names.push(if joules_per(&unit).is_some() {
+                    name
+                } else {
+                    format!("{name} [{}]", unit.trim())
+                });
+            });
+        }
+        if let Some(lib) = IoReportLib::load() {
+            for (group, sub) in [("PMP", None), ("PMP0", None), ("SoC Stats", None)] {
+                out.push((
+                    format!("  group \"{group}\""),
+                    yes_no(Subscription::open(&lib, group, sub).is_some()),
+                ));
+            }
+        }
+    }
+    // Without the many per-core and memory-cache ones.
+    names.retain(|n| {
+        !n.contains("DTL")
+            && !n.contains("SRAM")
+            && !["MCPU", "PCPU", "ECPU", "PACC", "EACC", "MCPM", "PCPM"]
+                .iter()
+                .any(|p| n.starts_with(p))
+    });
+    names.sort();
+    names.dedup();
+    out.push((
+        "  Energy Model channel names (without per-core)".into(),
+        if names.is_empty() {
+            "none".into()
+        } else {
+            names.join(", ")
+        },
+    ));
     out
 }
 
@@ -779,8 +849,20 @@ impl Accel {
             };
             record(slot, Unit::Percent, &name, Some(p));
         }
+        let had_video = engines.encoder.is_some() || engines.decoder.is_some();
         let mut npus = Vec::new();
         if let Some((e, secs)) = energy {
+            // No "SOC Floor" (M1): the video engines' power instead.
+            if !had_video {
+                for (slot, list) in [
+                    (&mut engines.encoder, &e.encoder),
+                    (&mut engines.decoder, &e.decoder),
+                ] {
+                    for (name, j) in list {
+                        record(slot, Unit::Watts, name, Some((j / secs) as f32));
+                    }
+                }
+            }
             for (name, j) in &e.scaler {
                 record(
                     &mut engines.scaler,
@@ -851,9 +933,14 @@ mod tests {
     fn energy_channels_are_grouped_by_engine() {
         assert_eq!(engine_of("AVE0"), Some(("AVE", 0)));
         assert_eq!(engine_of("ANE12"), Some(("ANE", 12)));
-        assert_eq!(engine_of("GPU Energy"), None);
+        // M1: no number; M1 Ultra: the second die's.
+        assert_eq!(engine_of("ANE"), Some(("ANE", 0)));
+        assert_eq!(engine_of("DIE_1_ANE"), Some(("ANE", 100)));
+        assert_eq!(engine_of("ANE0 Energy"), Some(("ANE", 0)));
+        assert_eq!(engine_of("GPU Energy"), Some(("GPU", 0)));
         assert_eq!(engine_of("MCPU0_1"), None);
-        assert_eq!(engine_of("DCS"), None);
+        assert_eq!(engine_of("ECPU0-AF"), None);
+        assert_eq!(engine_of("DIE_x_ANE"), None);
         let mut e = EnergyDelta::default();
         for (ch, j) in [
             ("AVE0", 0.5),
@@ -861,11 +948,15 @@ mod tests {
             ("ANE1", 2.0),
             ("ANE0", 3.0),
             ("GPU0", 9.0),
+            ("AVD", 0.25),
+            ("DIE_1_ANE", 4.0),
         ] {
             e.add(ch, j);
         }
         assert_eq!(e.scaler, [("MSR0".to_string(), 1.0)]);
-        assert_eq!(e.ane, [(1, 2.0), (0, 3.0)]);
+        assert_eq!(e.ane, [(1, 2.0), (0, 3.0), (100, 4.0)]);
+        assert_eq!(e.encoder, [("AVE0".to_string(), 0.5)]);
+        assert_eq!(e.decoder, [("AVD".to_string(), 0.25)]);
         assert_eq!(joules_per("mJ"), Some(1e-3));
         assert_eq!(joules_per("nJ"), Some(1e-9));
         assert_eq!(joules_per("ms"), None);
