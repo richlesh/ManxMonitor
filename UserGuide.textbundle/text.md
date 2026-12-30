@@ -67,7 +67,7 @@ The panel at the top left has four meters. Each lights from the bottom up, from 
 | **Power** | The whole computer's power draw, in watts, on a 0 to 150 W scale |
 | **Temp** | The hottest temperature sensor, on a 0 to 110 °C scale |
 
-A meter that the computer cannot measure stays dark and reads **n/a**. Power is measured on macOS, and on Linux laptops running on battery; see [Platform Support](#platform-support).
+A meter that the computer cannot measure stays dark and reads **n/a**. Power is measured on macOS, on Linux and Windows laptops running on battery, and on Windows computers with a power meter; see [Platform Support](#platform-support).
 
 ### CPU Overview
 
@@ -338,7 +338,7 @@ Deleting the settings file resets all settings, including the saved license.
 | Platform | Status |
 |----------|--------|
 | macOS (Apple Silicon ARM64) | Full support |
-| Windows (x64 and ARM64) | Supported; no Power meter or Tiler graph |
+| Windows (x64 and ARM64) | Supported; Power on battery or with a power meter; no Tiler graph |
 | Linux (x64 and ARM64) | Supported; Power on battery only; Tiler graph on some Arm GPUs |
 
 ManxMonitor is built with Rust and Slint. Intel Macs can run the ARM64 build under Rosetta 2.
@@ -360,6 +360,8 @@ ManxMonitor is built with Rust and Slint. Intel Macs can run the ARM64 build und
 **Windows:**
 - GPU engines come from the same counters Task Manager uses, so the numbers match its Performance tab.
 - NPUs are the devices Windows lists as NPUs (Windows 11 24H2 and later report them most reliably).
+- Temperature comes from the ACPI thermal zones, the hottest one shown. Some desktops report a fixed value or none at all.
+- Power is the battery's draw while a laptop runs on battery, or the reading of an ACPI power meter where the computer has one. Otherwise it reads **n/a**.
 
 ---
 
@@ -367,7 +369,7 @@ ManxMonitor is built with Rust and Slint. Intel Macs can run the ARM64 build und
 
 | Problem | What to do |
 |---------|-----------|
-| A meter reads **n/a** | The computer doesn't report that reading. Power is measured on macOS, and on Linux laptops running on battery; temperature needs a sensor the operating system can read. |
+| A meter reads **n/a** | The computer doesn't report that reading. Power is measured on macOS, on Linux and Windows laptops running on battery, and on Windows computers with a power meter; temperature needs a sensor the operating system can read. |
 | The GPU reads **n/a** on a Linux board with an Arm Mali GPU | The panthor and panfrost drivers count GPU use only while profiling is on. Switch it on with `echo 3 \| sudo tee /sys/class/drm/card0/device/profiling` (panfrost: `echo 1`; use the card whose driver is panthor or panfrost). It lasts until the next restart. To keep it on, put the line `w /sys/class/drm/card0/device/profiling - - - - 3` in `/etc/tmpfiles.d/gpu-profiling.conf`. |
 | GPU numbers look low or jump to 0 | Close other system monitors (another copy of ManxMonitor, or a menu-bar monitor) that read the GPU at the same time. |
 | The Network table has no MAC addresses (macOS) | Allow ManxMonitor under **System Settings > Privacy & Security > Local Network**, then scan again. |

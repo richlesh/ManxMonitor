@@ -32,7 +32,8 @@ pub struct Snapshot {
     pub temperature_c: Option<f32>,
     /// GPU use, 0 to 100 (macOS only for now).
     pub gpu_percent: Option<f32>,
-    /// Whole-system power draw in watts (macOS; Linux on battery).
+    /// Whole-system power draw in watts (macOS; Linux and Windows on battery;
+    /// Windows with an ACPI power meter).
     pub power_watts: Option<f32>,
     /// Each logical CPU's use, 0 to 100.
     pub cpu_cores: Vec<f32>,
@@ -113,6 +114,8 @@ pub struct Sampler {
     top_n: usize,
     #[cfg(target_os = "macos")]
     power: crate::macos::Power,
+    #[cfg(target_os = "windows")]
+    sensors: crate::windows::Sensors,
     accel: crate::accel::Accel,
     last: Instant,
     samples: u64,
@@ -137,6 +140,8 @@ impl Sampler {
             top_n,
             #[cfg(target_os = "macos")]
             power: Default::default(),
+            #[cfg(target_os = "windows")]
+            sensors: Default::default(),
             accel: Default::default(),
             last: Instant::now(),
             samples: 0,
@@ -226,8 +231,19 @@ impl Sampler {
         let gpu_percent = engines.renderer.as_ref().map(crate::accel::Engine::value);
         #[cfg(target_os = "linux")]
         let power_watts = crate::linux::power_watts();
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(target_os = "windows")]
+        let power_watts = self.sensors.power_watts();
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         let power_watts = None;
+        let temperature_c = hottest(
+            self.components
+                .list()
+                .iter()
+                .filter_map(|c| c.temperature()),
+        );
+        // Windows: sysinfo's temperatures need admin; the thermal zones don't.
+        #[cfg(target_os = "windows")]
+        let temperature_c = temperature_c.or_else(|| self.sensors.temperature_c());
 
         Snapshot {
             cpu_percent: self.system.global_cpu_usage().clamp(0.0, 100.0),
@@ -237,12 +253,7 @@ impl Sampler {
             mem_available: self.system.available_memory(),
             swap_total: self.system.total_swap(),
             swap_used: self.system.used_swap(),
-            temperature_c: hottest(
-                self.components
-                    .list()
-                    .iter()
-                    .filter_map(|c| c.temperature()),
-            ),
+            temperature_c,
             gpu_percent,
             power_watts,
             cpu_cores: self

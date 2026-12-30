@@ -571,8 +571,11 @@ export component MainWindow inherits Window {
                 }
             }
 
-            // Network, disk, swap and processes
-            HorizontalLayout {
+            // Network, disk, swap and processes. Empty until the first update:
+            // an empty layout has a maximum width of zero, which would shrink
+            // the page (and on Windows the window), so a blank row stands in.
+            if root.cards.length == 0: Rectangle { height: 5.8rem; }
+            if root.cards.length > 0: HorizontalLayout {
                 spacing: 12px;
                 height: 5.8rem;
                 for card in root.cards: SmallCard {
@@ -667,7 +670,8 @@ export component MainWindow inherits Window {
                         vertical-alignment: center;
                     }
                     // Only with charts: an empty layout has a maximum width of
-                    // zero, which would shrink the whole page to its minimum.
+                    // zero, which would shrink the whole page to its minimum
+                    // (and on Windows the window itself).
                     if root.perf-npu.length > 0: HorizontalLayout {
                         vertical-stretch: 1;
                         spacing: 8px;

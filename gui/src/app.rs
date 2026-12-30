@@ -713,6 +713,38 @@ mod tests {
     }
 
     #[test]
+    fn every_page_fills_the_window_before_anything_is_read() {
+        // An empty layout has a maximum width of zero; on Windows that
+        // maximum is the window's, so the window itself shrinks.
+        let (w, _c, _home) = window();
+        let item = ElementHandle::find_by_accessible_label(&w, "Summary")
+            .next()
+            .expect("the sidebar");
+        // The sidebar's right edge (its padding is 12 px).
+        let sidebar = item.absolute_position().x + item.size().width + 12.0;
+        for page in [
+            "CPU/GPU/NPU",
+            "Network",
+            "Processes",
+            "Storage",
+            "System Info",
+            "Summary",
+        ] {
+            press(&w, page);
+            // The right edge of the page's furthest element.
+            let right = i_slint_backend_testing::ElementQuery::from_root(&w)
+                .match_descendants()
+                .find_all()
+                .iter()
+                // On the page, not the window or the sidebar.
+                .filter(|e| e.absolute_position().x > sidebar)
+                .map(|e| e.absolute_position().x + e.size().width)
+                .fold(0.0, f32::max);
+            assert!(right > 1200.0, "{page}: reaches {right} of 1280");
+        }
+    }
+
+    #[test]
     fn the_performance_page_fills_the_window_without_an_npu() {
         let (w, _c, _home) = window();
         let mut snap = snapshot();

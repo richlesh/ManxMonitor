@@ -9,6 +9,11 @@
 //! * NPUs: the adapters DXCore reports as NPUs. Their engines appear in the
 //!   same counters, under the NPU's LUID.
 //!
+//! * Temperature: the ACPI thermal zones' `\Thermal Zone Information(*)`
+//!   counters (sysinfo reads temperatures through WMI, which needs admin).
+//! * Power: the battery's discharge rate (`CallNtPowerInformation`) while on
+//!   battery, else an ACPI power meter's `\Power Meter(*)\Power` counter.
+//!
 //! Windows GPUs have no tiler engine, so it is always "n/a". Some AMD GPUs
 //! report one "Video Codec" engine for both encoding and decoding; it is
 //! shown on both graphs.
@@ -94,7 +99,7 @@ fn npu_percent(busy: &Busy, luid: &str) -> f32 {
 
 #[cfg(target_os = "windows")]
 mod os {
-    use windows::core::{w, GUID};
+    use windows::core::{w, GUID, PCWSTR};
     use windows::Win32::Foundation::LUID;
     use windows::Win32::Graphics::DXCore::{
         DXCoreCreateAdapterFactory, DriverDescription, IDXCoreAdapter, IDXCoreAdapterFactory,
@@ -113,24 +118,29 @@ mod os {
     /// `DXCORE_ADAPTER_ATTRIBUTE_D3D12_GENERIC_ML`.
     const GENERIC_ML: GUID = GUID::from_u128(0xb71b0d41_1088_422f_a27c_0250b7d3a988);
 
-    /// A PDH query on `\GPU Engine(*)\Utilization Percentage`.
-    pub struct GpuCounters {
+    /// A PDH query on one counter of every instance, such as
+    /// `\GPU Engine(*)\Utilization Percentage`.
+    pub struct Counters {
         query: PDH_HQUERY,
         counter: PDH_HCOUNTER,
     }
 
     // The handles are only used from the sampling thread that owns them.
-    unsafe impl Send for GpuCounters {}
+    unsafe impl Send for Counters {}
 
-    impl GpuCounters {
-        pub fn open() -> Option<Self> {
+    impl Counters {
+        pub fn gpu() -> Option<Self> {
+            Self::open(w!("\\GPU Engine(*)\\Utilization Percentage"))
+        }
+
+        /// `None` when the counter doesn't exist on this machine.
+        pub fn open(path: PCWSTR) -> Option<Self> {
             unsafe {
                 let mut query = PDH_HQUERY::default();
                 if PdhOpenQueryW(None, 0, &mut query) != 0 {
                     return None;
                 }
                 let mut counter = PDH_HCOUNTER::default();
-                let path = w!("\\GPU Engine(*)\\Utilization Percentage");
                 if PdhAddEnglishCounterW(query, path, 0, &mut counter) != 0 {
                     PdhCloseQuery(query);
                     return None;
@@ -187,10 +197,32 @@ mod os {
         }
     }
 
-    impl Drop for GpuCounters {
+    impl Drop for Counters {
         fn drop(&mut self) {
             unsafe { PdhCloseQuery(self.query) };
         }
+    }
+
+    /// The battery's draw in milliwatts while discharging, as
+    /// (present, discharging, rate); the rate is negative when discharging.
+    pub fn battery() -> Option<(bool, bool, i32)> {
+        use windows::Win32::System::Power::{
+            CallNtPowerInformation, SystemBatteryState, SYSTEM_BATTERY_STATE,
+        };
+        let mut state = SYSTEM_BATTERY_STATE::default();
+        let status = unsafe {
+            CallNtPowerInformation(
+                SystemBatteryState,
+                None,
+                0,
+                Some(&mut state as *mut _ as *mut _),
+                std::mem::size_of::<SYSTEM_BATTERY_STATE>() as u32,
+            )
+        };
+        if status.is_err() {
+            return None;
+        }
+        Some((state.BatteryPresent, state.Discharging, state.Rate as i32))
     }
 
     /// The NPUs: their LUIDs (formatted like the counter names) and names.
@@ -257,7 +289,7 @@ mod os {
 /// The Performance page's GPU engines and NPUs.
 #[cfg(target_os = "windows")]
 pub struct Accel {
-    counters: Option<os::GpuCounters>,
+    counters: Option<os::Counters>,
     /// LUID and name of each NPU.
     npus: Vec<(String, String)>,
 }
@@ -266,7 +298,7 @@ pub struct Accel {
 impl Default for Accel {
     fn default() -> Self {
         Self {
-            counters: os::GpuCounters::open(),
+            counters: os::Counters::gpu(),
             npus: os::npus(),
         }
     }
@@ -275,7 +307,7 @@ impl Default for Accel {
 #[cfg(target_os = "windows")]
 impl Accel {
     pub fn read(&mut self) -> (Engines, Vec<Reading>) {
-        let values = self.counters.as_mut().and_then(os::GpuCounters::read);
+        let values = self.counters.as_mut().and_then(os::Counters::read);
         let busy = values.as_deref().map(per_engine);
         let luids: Vec<String> = self.npus.iter().map(|(l, _)| l.clone()).collect();
         let mut e = busy
@@ -313,12 +345,100 @@ impl Accel {
     }
 }
 
+/// The hottest ACPI thermal zone in °C, from `High Precision Temperature`
+/// (tenths of a kelvin) or `Temperature` (kelvin) counter values.
+fn thermal_celsius(values: &[(String, f64)], tenths: bool) -> Option<f32> {
+    let k = if tenths { 10.0 } else { 1.0 };
+    crate::sampler::hottest(values.iter().map(|(_, v)| (v / k - 273.15) as f32))
+}
+
+/// The battery's draw in watts while it runs the machine.
+fn battery_watts(present: bool, discharging: bool, rate_mw: i32) -> Option<f32> {
+    (present && discharging && rate_mw != 0).then(|| rate_mw.unsigned_abs() as f32 / 1000.0)
+}
+
+/// The power meters' total in watts (`\Power Meter(*)\Power`, milliwatts),
+/// without the `_Total` instance.
+fn meter_watts(values: &[(String, f64)]) -> Option<f32> {
+    let meters: Vec<f64> = values
+        .iter()
+        .filter(|(n, v)| n != "_Total" && v.is_finite() && *v > 0.0)
+        .map(|(_, v)| *v)
+        .collect();
+    (!meters.is_empty()).then(|| (meters.iter().sum::<f64>() / 1000.0) as f32)
+}
+
+/// Temperature and power, read without admin rights.
+#[cfg(target_os = "windows")]
+pub struct Sensors {
+    /// The thermal zone counter, and whether it is in tenths of a kelvin.
+    thermal: Option<(os::Counters, bool)>,
+    meter: Option<os::Counters>,
+}
+
+#[cfg(target_os = "windows")]
+impl Default for Sensors {
+    fn default() -> Self {
+        use windows::core::w;
+        let thermal = os::Counters::open(w!(
+            "\\Thermal Zone Information(*)\\High Precision Temperature"
+        ))
+        .map(|c| (c, true))
+        .or_else(|| {
+            os::Counters::open(w!("\\Thermal Zone Information(*)\\Temperature")).map(|c| (c, false))
+        });
+        Self {
+            thermal,
+            meter: os::Counters::open(w!("\\Power Meter(*)\\Power")),
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl Sensors {
+    pub fn temperature_c(&mut self) -> Option<f32> {
+        let (c, tenths) = self.thermal.as_mut()?;
+        let tenths = *tenths;
+        thermal_celsius(&c.read()?, tenths)
+    }
+
+    pub fn power_watts(&mut self) -> Option<f32> {
+        if let Some(w) = os::battery().and_then(|(p, d, r)| battery_watts(p, d, r)) {
+            return Some(w);
+        }
+        meter_watts(&self.meter.as_mut()?.read()?)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn v(name: &str, p: f64) -> (String, f64) {
         (name.to_string(), p)
+    }
+
+    #[test]
+    fn thermal_zones_become_celsius() {
+        let z = |v| ("\\_TZ.TZ00".to_string(), v);
+        // 318.15 K is 45 °C; the hottest zone wins.
+        assert_eq!(thermal_celsius(&[z(3181.5), z(3031.5)], true), Some(45.0));
+        assert_eq!(thermal_celsius(&[z(318.15)], false), Some(45.0));
+        assert_eq!(thermal_celsius(&[z(0.0)], false), None, "not a reading");
+        assert_eq!(thermal_celsius(&[], true), None);
+    }
+
+    #[test]
+    fn the_battery_and_power_meters_give_watts() {
+        assert_eq!(battery_watts(true, true, -12_500), Some(12.5));
+        assert_eq!(battery_watts(true, false, 8_000), None, "charging");
+        assert_eq!(battery_watts(false, true, -1), None, "no battery");
+        let m = |n: &str, v| (n.to_string(), v);
+        assert_eq!(
+            meter_watts(&[m("Power Meter (0)", 30_000.0), m("_Total", 30_000.0)]),
+            Some(30.0)
+        );
+        assert_eq!(meter_watts(&[m("Power Meter (0)", 0.0)]), None);
     }
 
     #[test]
