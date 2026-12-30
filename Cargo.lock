@@ -3041,7 +3041,7 @@ dependencies = [
 
 [[package]]
 name = "manxmonitor-core"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "core-foundation-sys",
  "libc",
@@ -3058,7 +3058,7 @@ dependencies = [
 
 [[package]]
 name = "manxmonitor-gui"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "anyhow",
  "glowingcat-rust-kit",
@@ -3078,7 +3078,7 @@ dependencies = [
 
 [[package]]
 name = "manxmonitor-launch"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "glowingcat-rust-kit",
 ]
