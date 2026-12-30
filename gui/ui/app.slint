@@ -333,16 +333,20 @@ export component MainWindow inherits Window {
                         colors-popup := PopupWindow {
                             x: 0;
                             y: -self.height - 4px;
-                            width: 15rem;
-                            height: root.schemes.length * 2.4rem + 12px;
+                            // Two columns, down then across.
+                            property <int> rows: ceil(root.schemes.length / 2);
+                            width: 2 * 13rem + 12px;
+                            height: self.rows * 2.4rem + 12px;
                             Rectangle {
                                 background: Theme.card-bg;
                                 border-width: 1px;
                                 border-color: Theme.border;
                                 border-radius: 8px;
-                                VerticalLayout {
-                                    padding: 6px;
+                                Rectangle {
                                     for scheme[i] in root.schemes: Rectangle {
+                                        x: 6px + (i >= colors-popup.rows ? 13rem : 0);
+                                        y: 6px + mod(i, colors-popup.rows) * 2.4rem;
+                                        width: 13rem;
                                         height: 2.4rem;
                                         border-radius: 6px;
                                         background: i == root.scheme-index ? MonitorColors.c-cpu.with-alpha(0.22)

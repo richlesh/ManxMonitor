@@ -289,7 +289,7 @@ An item is left out when the operating system does not report it (Wi-Fi reports 
 
 ### Color Schemes
 
-Click **Colors** at the bottom of the sidebar and choose a scheme: **Neon** (the default), **Ocean**, **Amber**, **Sunset** or **Mono**. Each line shows three of its colors. The change shows at once and is remembered.
+Click **Colors** at the bottom of the sidebar and choose a scheme: **Neon** (the default), **Ocean**, **Amber**, **Sunset** or **Mono**, or one of the one-color versions of Mono: **Red**, **Orange**, **Yellow**, **Lime**, **Green**, **Teal**, **Cyan**, **Blue**, **Purple**, **Magenta** or **Pink**. The menu lists them in two columns. Each line shows three of its colors. The change shows at once and is remembered.
 
 ### Settings
 

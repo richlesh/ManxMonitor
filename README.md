@@ -52,7 +52,9 @@ Platforms: Linux (x64, arm64), Windows (x64, arm64) and macOS (arm64).
   drag a heading to move the column and its edge to resize it; the order,
   widths and sort are remembered. No
   admin rights are needed.
-- **Color schemes**: Neon, Ocean, Amber, Sunset and Mono, from the **Colors**
+- **Color schemes**: Neon, Ocean, Amber, Sunset and Mono, and Mono in one
+  color each (Red, Orange, Yellow, Lime, Green, Teal, Cyan, Blue, Purple,
+  Magenta and Pink), from the **Colors**
   button. Light and Dark themes, a selectable font size, and an update
   interval of 1, 2 or 5 seconds.
 
