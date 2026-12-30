@@ -15,7 +15,9 @@ mod license_mgr;
 #[cfg(target_os = "macos")]
 mod menu_macos;
 mod monitor;
+mod proc_page;
 mod schemes;
+mod storage_page;
 
 fn main() -> Result<(), slint::PlatformError> {
     tracing_subscriber::fmt()

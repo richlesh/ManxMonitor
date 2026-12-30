@@ -9,14 +9,21 @@ use glowingcat_rust_kit as kit;
 use serde::{Deserialize, Serialize};
 
 use manxmonitor_core::lanscan::{self, Column};
+use manxmonitor_core::procs;
+use std::collections::BTreeMap;
 
 use crate::license::LICENSE_SALT;
 
 /// The settings file: the kit's shared fields plus [`Prefs`].
 pub type Settings = kit::Settings<Prefs>;
 
-/// The donation splash shows on every this-many starts (unlicensed users).
-pub const NAG_EVERY: u64 = 10;
+/// The donation splash shows on every this-many starts (unlicensed users):
+/// every start.
+pub const NAG_EVERY: u64 = 1;
+
+/// The donation splash also shows on every this-many page switches
+/// (unlicensed users).
+pub const NAG_EVERY_SWITCHES: u64 = 10;
 
 /// The choices for how often the page updates, in milliseconds.
 pub const INTERVALS_MS: [u64; 3] = [1000, 2000, 5000];
@@ -65,6 +72,45 @@ pub struct Prefs {
     pub lan_sort: String,
     #[serde(default)]
     pub lan_sort_descending: bool,
+    /// Widths of the Network page's columns the user has resized, in rem,
+    /// by column id.
+    #[serde(default)]
+    pub lan_widths: BTreeMap<String, f32>,
+    /// The Processes page's columns, left to right, by id (see
+    /// `manxmonitor_core::procs::Column::id`).
+    #[serde(default = "default_proc_columns")]
+    pub proc_columns: Vec<String>,
+    /// The column the Processes page is sorted by, and which way.
+    #[serde(default = "default_proc_sort")]
+    pub proc_sort: String,
+    #[serde(default)]
+    pub proc_sort_descending: bool,
+    /// Widths of the Processes page's columns the user has resized, in rem.
+    #[serde(default)]
+    pub proc_widths: BTreeMap<String, f32>,
+}
+
+/// The narrowest and widest a resized column can be, in rem.
+pub const MIN_COLUMN_WIDTH: f32 = 2.5;
+pub const MAX_COLUMN_WIDTH: f32 = 60.0;
+
+/// Keep only known columns and widths in range.
+fn clean_widths(widths: &mut BTreeMap<String, f32>, known: impl Fn(&str) -> bool) {
+    widths.retain(|id, w| known(id) && w.is_finite());
+    for w in widths.values_mut() {
+        *w = w.clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH);
+    }
+}
+
+fn default_proc_columns() -> Vec<String> {
+    procs::Column::ALL
+        .iter()
+        .map(|c| c.id().to_string())
+        .collect()
+}
+
+fn default_proc_sort() -> String {
+    procs::Column::Name.id().to_string()
 }
 
 fn default_lan_columns() -> Vec<String> {
@@ -105,6 +151,17 @@ impl kit::AppSettings for Prefs {
         if Column::from_id(&self.lan_sort).is_none() {
             self.lan_sort = default_lan_sort();
         }
+        self.proc_columns = procs::column_order(&self.proc_columns)
+            .iter()
+            .map(|c| c.id().to_string())
+            .collect();
+        if procs::Column::from_id(&self.proc_sort).is_none() {
+            self.proc_sort = default_proc_sort();
+        }
+        clean_widths(&mut self.lan_widths, |id| Column::from_id(id).is_some());
+        clean_widths(&mut self.proc_widths, |id| {
+            procs::Column::from_id(id).is_some()
+        });
     }
 }
 
@@ -125,6 +182,17 @@ pub fn top_index(n: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_splash_shows_on_every_start_until_licensed() {
+        let mut s = Settings::from_json("{}");
+        for _ in 0..3 {
+            assert!(s.register_use(NAG_EVERY));
+        }
+        s.license_email = "someone@example.com".into();
+        s.license_key = expected_key(&s.license_email);
+        assert!(!s.register_use(NAG_EVERY));
+    }
 
     #[test]
     fn an_empty_settings_file_gives_the_defaults() {
@@ -164,6 +232,33 @@ mod tests {
         assert_eq!(s.lan_columns.len(), 9, "unknown dropped, missing added");
         assert_eq!(s.lan_sort, "ipv4");
         assert!(s.lan_sort_descending);
+    }
+
+    #[test]
+    fn the_process_columns_and_sort_are_kept_whole() {
+        let s = Settings::from_json("{}");
+        assert_eq!(s.proc_columns.len(), 8);
+        assert_eq!(
+            (s.proc_sort.as_str(), s.proc_sort_descending),
+            ("name", false)
+        );
+        let s = Settings::from_json(r#"{"proc_columns": ["cpu", "zzz"], "proc_sort": "zzz"}"#);
+        assert_eq!(s.proc_columns[0], "cpu");
+        assert_eq!(s.proc_columns.len(), 8);
+        assert_eq!(s.proc_sort, "name");
+    }
+
+    #[test]
+    fn column_widths_are_kept_in_range_and_unknown_ones_dropped() {
+        let s = Settings::from_json(
+            r#"{"lan_widths": {"vendor": 20.5, "mac": 0.5, "bogus": 9},
+                "proc_widths": {"name": 999, "pid": 7}}"#,
+        );
+        assert_eq!(s.lan_widths.get("vendor"), Some(&20.5));
+        assert_eq!(s.lan_widths.get("mac"), Some(&MIN_COLUMN_WIDTH));
+        assert!(!s.lan_widths.contains_key("bogus"));
+        assert_eq!(s.proc_widths.get("name"), Some(&MAX_COLUMN_WIDTH));
+        assert!(Settings::from_json("{}").proc_widths.is_empty());
     }
 
     #[test]

@@ -1,80 +1,187 @@
 # ManxMonitor
 
-A prototype system monitor in Rust and [Slint](https://slint.dev): LED meters, glowing line charts, a top-processes table, selectable color schemes and a dark/light theme. About, splash, license and settings come from [GlowingCatRustKit](https://github.com/richlesh/GlowingCatRustKit).
+A cross-platform system monitor from Glowing Cat Software, built in Rust with
+[Slint](https://slint.dev/): LED meters and line charts for the whole machine,
+graphs for every CPU core, GPU engine and NPU, the space on every volume, a
+System Information browser and a scan of the devices on your local network.
 
-## Status
+ManxMonitor is built on [GlowingCatRustKit](https://github.com/richlesh/GlowingCatRustKit),
+which provides the shared chrome and dialogs (About, startup Splash / donation
+reminder, License Key and Settings) and the licensing, theming and packaging
+machinery. The sampling and parsing live in a UI-free `core` crate.
 
-Prototype. The Summary, Performance, System Info and Network pages are built; the other sidebar pages are dimmed placeholders.
+Version: 1.1.0
 
-## What is measured
+Platforms: Linux (x64, arm64), Windows (x64, arm64) and macOS (arm64).
 
-Data comes from the `sysinfo` crate, so it works the same way on macOS, Linux and Windows.
+## Features
 
-| Meter | Source | Notes |
-|---|---|---|
-| CPU, per-process CPU and memory | all platforms | |
-| Memory, Swap | all platforms | |
-| Disk space, Network rate | all platforms | |
-| Temperature | `sysinfo` components | Shows "n/a" when the OS exposes no sensor. Works on Apple Silicon. |
-| GPU | IOKit `IOAccelerator` (macOS) | "Device Utilization %" of the busiest GPU. "n/a" on Linux and Windows. |
-| Power | IOKit battery telemetry, else SMC `PSTR` (macOS) | Whole-system watts on a 0–150 W meter. "n/a" on Linux and Windows. |
+- **Summary**: LED meters for CPU, GPU, Power and Temperature; a CPU chart
+  with temperature on its own scale; a memory chart; the busiest 5, 10 or 20
+  processes; and cards for network rate, disk space, swap and process count.
+  GPU use comes from IOKit on macOS and from the 3D engine elsewhere. Power is
+  the whole system's draw in watts (macOS: battery telemetry, else the SMC).
+  A meter reads "n/a" when the OS can't measure it.
+- **CPU/GPU/NPU**: one graph per CPU core; then the GPU's Renderer, Tiler,
+  Video Encoder, Video Decoder and Media Scaler; then one graph per NPU. Each
+  graph shows its unit (busy % or watts), and engines the OS reports
+  separately (two encoders, two GPUs) get a line each.
+- **Processes**: every process as a tree, applications first (with their
+  child processes under them) and background processes second, with name,
+  PID, status, user, CPU, memory, thread count and CPU time. Click a heading
+  to sort, drag it to move the column, drag its edge to resize it (all
+  remembered), filter with words
+  or `name:`, `pid:`, `status:` and `user:`, and stop the selected processes
+  (after a confirmation) with the stop-sign button.
+- **Storage**: a card for every volume and mount point (the startup disk,
+  other internal disks, removable drives, disk images and network shares),
+  with its name, mount point, kind and file system, the total size, and a bar
+  of the space used with the used and free space under it. The bar turns
+  amber at 85% full and red at 95%.
+- **System Info**: Hardware, Network and Software sections, each overview
+  first and the rest alphabetically, shown as a tree whose groups open and
+  close. **Network Overview** lists the active interfaces with their
+  addresses, subnet mask, router, DNS servers, DHCP client ID, MAC address,
+  speed, duplex and MTU. Sections are read on first use, in the background,
+  and kept until **Reload**.
+- **Network**: a LAN scan of one interface's address range (its subnet by
+  default, up to 1,024 addresses). The table shows each device's IPv4 and
+  IPv6 link-local address, MAC address, hostname, ping, vendor,
+  identification (NDI source name first, then the model from mDNS or UPnP),
+  DNS name and mDNS name. Click a heading to sort (again for descending),
+  drag a heading to move the column and its edge to resize it; the order,
+  widths and sort are remembered. No
+  admin rights are needed.
+- **Color schemes**: Neon, Ocean, Amber, Sunset and Mono, from the **Colors**
+  button. Light and Dark themes, a selectable font size, and an update
+  interval of 1, 2 or 5 seconds.
 
-## Performance page
+See the [User Guide](UserGuide.textbundle/text.md).
 
-Per-core CPU use (all platforms), then the GPU engines, then one graph per NPU. What each OS can measure without admin rights differs, so each graph shows its unit:
+### Where the numbers come from
 
-| Graph | macOS | Linux | Windows 11 |
+| | macOS | Linux | Windows |
 |---|---|---|---|
-| Renderer | IOKit `Renderer Utilization %` | fdinfo `render`/`gfx`, amdgpu `gpu_busy_percent`, NVML | PDH `GPU Engine` type `3D` |
-| Tiler | IOKit `Tiler Utilization %` | n/a | n/a |
-| Video Encoder | IOReport `SOC Floor` `AVE*`: % of time above the lowest voltage | fdinfo `enc*` (Intel: `video`), NVML | `VideoEncode` (AMD: `Video Codec`) |
-| Video Decoder | IOReport `SOC Floor` `AVD`: % of time above the lowest voltage | fdinfo `dec*` (Intel: `video`), NVML | `VideoDecode` (AMD: `Video Codec`) |
-| Media Scaler | IOReport energy `MSR*`, in watts | fdinfo `video-enhance`/`vecs` (Intel) | `VideoProcessing` |
-| NPU | IOReport energy `ANE*`, in watts | `/sys/class/accel`; Intel `npu_busy_time_us` | DXCore NPU adapters, via the same PDH counters |
+| CPU, memory, disk, network, processes, temperature | `sysinfo` | `sysinfo` | `sysinfo` |
+| GPU engines | IOKit `PerformanceStatistics`; IOReport `SOC Floor` (video engines) | DRM fdinfo, amdgpu `gpu_busy_percent`, NVML | PDH `GPU Engine` counters |
+| NPU | IOReport energy `ANE*` (watts) | `/sys/class/accel` | DXCore NPU adapters, PDH counters |
+| Power | Battery `PowerTelemetryData`, else SMC `PSTR` | n/a | n/a |
+| System Info | `system_profiler -json` | `/sys`, `/proc`, `lscpu`, `lsblk`, `lspci`, `ip` | CIM classes through PowerShell |
+| Processes | `sysinfo`; `proc_pidinfo` (parent, status, threads); `lsappinfo` (apps) | `sysinfo`; `/proc` (threads, apps by display) | `sysinfo`; Toolhelp (threads), visible windows (apps) |
+| Storage | `getmntinfo` (Finder-visible mounts), `sysinfo` (names) | `/proc/self/mounts`, `statvfs`, `/dev/disk/by-label`, `/sys/block` | `sysinfo` |
+| LAN scan neighbors | `arp`, `ndp` | `ip neigh` | `Get-NetNeighbor` |
 
-IOReport is a private macOS framework, loaded at run time; if it is missing those graphs read "n/a". On Linux, fdinfo only covers the current user's processes.
+IOReport is a private macOS framework. It is loaded at run time, and the
+graphs that use it read "n/a" if it is missing.
 
-## System Info page
+## Workspace layout
 
-A list of sections (Hardware, Network, Software) and, for the chosen one, a tree of labelled values whose groups open and close. Sections are read when first chosen, off the UI thread, and kept until **Reload**. Large sections (Applications, Fonts) open with their groups closed. Each group lists its overview first, then the rest alphabetically. **Network Overview** shows the active interfaces (up, with an IPv4 or non-link-local IPv6 address) and each one's addresses, subnet mask, router, DNS servers, DHCP client ID, MAC address, speed, duplex and MTU, where the OS reports them.
-
-| | Source |
-|---|---|
-| macOS | `system_profiler -json`, one data type per section (the same as System Information) |
-| Linux | `/sys/class/dmi`, `/proc`, `/sys/class/drm`, `/sys/bus/usb`, `/sys/class/power_supply`, `lscpu -J`, `lsblk -J`, `lspci -vmm`, `ip -j addr` |
-| Windows | CIM classes (`Win32_ComputerSystem`, `Win32_Processor`, ...) through PowerShell's `Get-CimInstance` |
-
-## Network page
-
-A LAN scan of one interface's address range (its subnet by default, at most 1024 addresses). **▶** starts a scan and the trash can clears the table. Click a column heading to sort (again for descending) and drag a heading to move the column; the order and sort are saved in the settings file (`lan_columns`, `lan_sort`, `lan_sort_descending`). No admin rights are needed.
-
-| Column | Source |
-|---|---|
-| Ping | The system `ping`, bound to the interface. Green under 100 ms, yellow slower, red seen in the neighbor table but no reply |
-| MAC address, IPv6 Local | The neighbor tables: `arp`/`ndp` (macOS), `ip neigh` (Linux), `Get-NetNeighbor` (Windows) |
-| Vendor | The MAC address's IEEE registration (`oui-data`, built in). Randomized addresses have none |
-| Hostname | NetBIOS name, else the name its owner gave it over mDNS, else the mDNS or DNS name |
-| Identification | An NDI source name (`_ndi._tcp`), else a model from mDNS (AirPlay, Google Cast, device-info), else the UPnP friendly name, else printer and HomeKit hints |
-| DNS Name, mDNS Name | Reverse lookups to the interface's DNS server and over mDNS |
-
-macOS hides MAC addresses from apps without Local Network permission; the bundle asks for it through `packaging/Info-extra.plist`, and the page says so when they are hidden. `cargo run -p manxmonitor-core --example lanscan -- en0` runs a scan from the terminal.
-
-## Layout
-
-- `core/`: sampling, history and chart-path generation. No UI; unit-tested.
-- `gui/`: the Slint app (`ui/*.slint`) and its controller.
-- `launch/`: the macOS launcher shim.
-
-## Build and test
-
-```sh
-cargo run -p manxmonitor-gui
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
+```
+ManxMonitor/
+├── Cargo.toml            # workspace (members: core, gui, launch)
+├── Cross.toml            # aarch64 Linux cross-build config
+├── .cargo/config.toml    # static CRT on Windows
+├── core/                 # sampling and parsing (no UI)
+│   ├── examples/         # snapshot (one sample) and lanscan (a scan)
+│   └── src/
+│       ├── sampler.rs     # one Snapshot of the machine
+│       ├── history.rs     # fixed-length series for the charts
+│       ├── chart.rs       # series to Slint path commands
+│       ├── accel.rs       # GPU engines and NPUs (shared model)
+│       ├── macos.rs       # IOKit, SMC and IOReport readings
+│       ├── linux.rs       # DRM fdinfo, NVML and accel readings
+│       ├── windows.rs     # PDH and DXCore readings
+│       ├── procs.rs       # process tree, filter and Stop
+│       ├── storage.rs     # volumes and mount points, used and free space
+│       ├── info.rs        # System Info sections and Network Overview
+│       ├── lanscan/       # the LAN scan: probes, DNS wire format, table model
+│       └── format.rs      # sizes, rates, percentages, uptimes
+├── gui/                  # the Slint desktop app
+│   ├── build.rs          # compiles ui/app.slint; license salt; Windows resources
+│   ├── ui/               # app.slint (window, pages), widgets.slint, colors.slint
+│   └── src/
+│       ├── main.rs
+│       ├── app.rs         # controller: sampling thread, dialogs, settings
+│       ├── monitor.rs     # Summary and CPU/GPU/NPU page models
+│       ├── proc_page.rs   # Processes page
+│       ├── storage_page.rs # Storage page
+│       ├── info_page.rs   # System Info page
+│       ├── lan_page.rs    # Network page
+│       ├── schemes.rs     # color schemes
+│       ├── menu_macos.rs  # native macOS menu bar (muda)
+│       ├── license.rs     # HMAC salt (git-ignored secret)
+│       ├── license_mgr.rs # license validation + persisted Settings
+│       └── resources/     # app_icon.png / .ico / .icns / _256.png
+├── launch/               # macOS launcher shim
+├── packaging/            # .desktop file, Info-extra.plist, Windows installer
+└── .github/workflows/    # CI + multi-platform signed Release
 ```
 
-The UI tests run headless with Slint's testing backend. Release builds and installers are produced by the kit's reusable workflows in `.github/workflows`.
+## Building
+
+```bash
+cargo build --workspace
+cargo run -p manxmonitor-gui
+cargo run -p manxmonitor-core --example snapshot
+cargo run -p manxmonitor-core --example lanscan -- en0
+```
+
+### Linux build dependencies
+
+```bash
+sudo apt-get install -y build-essential libfontconfig-dev \
+  libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
+  libgl1-mesa-dev libxkbcommon-dev
+```
+
+## Testing
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+The UI tests run headless with Slint's testing backend. The Linux and Windows
+parsers are unit-tested on every OS with sample output.
+
+## Licensing
+
+License keys are derived from the user's email with an HMAC:
+
+```
+key = HMAC-SHA256(LICENSE_SALT, email.lowercase().trim())
+        -> hex, first 16 chars, uppercased, grouped XXXX-XXXX-XXXX-XXXX
+```
+
+The salt lives in `gui/src/license.rs`, which is **git-ignored** (a secret).
+On a fresh clone or in CI, `gui/build.rs` writes it from the `LICENSE_SALT`
+environment variable (or a placeholder, so the crate still compiles). The key
+generator script, `generate_license_key.py`, is also git-ignored and kept
+local.
+
+Settings (the saved license, theme, font size, color scheme, update interval,
+process count, and the column order, widths and sort of the Processes and
+Network tables) persist to
+`~/.config/glowingcat/manxmonitor-settings.json`.
+
+## Packaging
+
+- **macOS**: GlowingCatRustKit's `packaging/macos_bundle.sh <target> <out-dir>`
+  (run from this repository's root) builds a signed `.app` + `.dmg` (arm64)
+  from `[package.metadata.glowingcat]` in `gui/Cargo.toml`.
+  `packaging/Info-extra.plist` adds the Local Network permission the LAN scan
+  needs; without it macOS hides other devices' MAC addresses.
+- **Windows**: `packaging/windows/manxmonitor.iss` (Inno Setup) builds the
+  installer.
+- **Linux**: `cargo deb` / `cargo generate-rpm` using the metadata in
+  `gui/Cargo.toml`.
+
+The GitHub `Release` workflow (GlowingCatRustKit's shared release workflow)
+builds, signs and publishes all of the above. Run it from the Actions tab with
+a version such as `1.1.0`, or push a tag such as `1.1.0`. Tick "Dry run" to
+build and package without committing, tagging or publishing.
 
 ## License
 
-See `LICENSE`.
+GPL-3.0-or-later. See [LICENSE](LICENSE).

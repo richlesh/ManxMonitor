@@ -1833,8 +1833,8 @@ dependencies = [
 
 [[package]]
 name = "glowingcat-rust-kit"
-version = "2.9.0"
-source = "git+https://github.com/richlesh/GlowingCatRustKit?tag=2.9.0#33de471d01fa4edb8385bf23668a96152aa7c518"
+version = "2.10.0"
+source = "git+https://github.com/richlesh/GlowingCatRustKit?tag=2.10.0#c0a777480dab5386af16b25e1270969a388cda9e"
 dependencies = [
  "dirs",
  "hmac",
@@ -1851,8 +1851,8 @@ dependencies = [
 
 [[package]]
 name = "glowingcat-rust-kit-build"
-version = "2.9.0"
-source = "git+https://github.com/richlesh/GlowingCatRustKit?tag=2.9.0#33de471d01fa4edb8385bf23668a96152aa7c518"
+version = "2.10.0"
+source = "git+https://github.com/richlesh/GlowingCatRustKit?tag=2.10.0#c0a777480dab5386af16b25e1270969a388cda9e"
 dependencies = [
  "embed-resource",
  "slint-build",
@@ -3041,9 +3041,10 @@ dependencies = [
 
 [[package]]
 name = "manxmonitor-core"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "core-foundation-sys",
+ "libc",
  "nvml-wrapper",
  "oui-data",
  "serde_json",
@@ -3054,7 +3055,7 @@ dependencies = [
 
 [[package]]
 name = "manxmonitor-gui"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "glowingcat-rust-kit",
@@ -3074,7 +3075,7 @@ dependencies = [
 
 [[package]]
 name = "manxmonitor-launch"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "glowingcat-rust-kit",
 ]
@@ -3581,6 +3582,17 @@ dependencies = [
  "bitflags 2.13.3",
  "block2 0.6.2",
  "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
+name = "objc2-open-directory"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bb82bed227edf5201dfedf072bba4015a33d3d4a98519837295a90f0a23f676d"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-core-foundation",
  "objc2-foundation 0.3.2",
 ]
 
@@ -5057,6 +5069,7 @@ dependencies = [
  "ntapi",
  "objc2-core-foundation",
  "objc2-io-kit",
+ "objc2-open-directory",
  "windows",
 ]
 

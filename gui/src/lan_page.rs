@@ -13,7 +13,10 @@ use manxmonitor_core::info::{self, Iface};
 use manxmonitor_core::lanscan::{self, Column, Host, Ping, ScanConfig};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
+use std::collections::BTreeMap;
+
 use crate::app::{Controller, LanColumn, LanRow, MainWindow};
+use crate::license_mgr::{MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH};
 
 #[derive(Default)]
 struct State {
@@ -21,6 +24,10 @@ struct State {
     sort: Option<(Column, bool)>,
     hosts: Vec<Host>,
     ifaces: Vec<Iface>,
+    /// Resized columns' widths in rem, by column id.
+    widths: BTreeMap<String, f32>,
+    /// The headings, changed only when they change (see the Processes page).
+    columns: Rc<VecModel<LanColumn>>,
     /// The interface list is being read, or has been.
     ifaces_asked: bool,
     scanning: bool,
@@ -30,8 +37,8 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::default();
 }
 
-/// Each column's width, in rem.
-fn width(c: Column) -> f32 {
+/// Each column's width, in rem, before the user resizes it.
+fn default_width(c: Column) -> f32 {
     match c {
         Column::Ipv4 => 8.0,
         Column::Ipv6 => 15.0,
@@ -52,12 +59,15 @@ pub fn init(w: &MainWindow, ctrl: &Rc<RefCell<Controller>>) {
         let order = lanscan::column_order(&c.settings.lan_columns);
         let sort = Column::from_id(&c.settings.lan_sort).unwrap_or(Column::Ipv4);
         let descending = c.settings.lan_sort_descending;
+        let widths = c.settings.lan_widths.clone();
         STATE.with_borrow_mut(|st| {
             *st = State {
                 order,
+                widths,
                 sort: Some((sort, descending)),
                 ..Default::default()
-            }
+            };
+            w.set_lan_columns(ModelRc::from(st.columns.clone()));
         });
     }
     show(w);
@@ -93,6 +103,21 @@ pub fn init(w: &MainWindow, ctrl: &Rc<RefCell<Controller>>) {
     w.on_lan_sort(move |i| {
         if let Some(w) = weak.upgrade() {
             sort_by(&w, &c, i);
+        }
+    });
+    let weak = w.as_weak();
+    w.on_lan_resize_column(move |i, rem| {
+        if let Some(w) = weak.upgrade() {
+            resize(&w, i, rem);
+        }
+    });
+    let c = ctrl.clone();
+    w.on_lan_resize_done(move || {
+        let widths = STATE.with_borrow(|st| st.widths.clone());
+        let mut c = c.borrow_mut();
+        if c.settings.lan_widths != widths {
+            c.settings.lan_widths = widths;
+            let _ = c.settings.save();
         }
     });
     let weak = w.as_weak();
@@ -228,10 +253,13 @@ fn sort_by(w: &MainWindow, ctrl: &Rc<RefCell<Controller>>, i: i32) {
 }
 
 /// The column a drop at `x` rem lands on.
-fn column_at(order: &[Column], x: f32) -> usize {
+fn column_at(order: &[Column], widths: &BTreeMap<String, f32>, x: f32) -> usize {
     let mut left = 0.0;
     for (i, c) in order.iter().enumerate() {
-        left += width(*c);
+        left += widths
+            .get(c.id())
+            .copied()
+            .unwrap_or_else(|| default_width(*c));
         if x < left {
             return i;
         }
@@ -242,7 +270,7 @@ fn column_at(order: &[Column], x: f32) -> usize {
 /// A heading dragged from `from` and dropped at `x` rem.
 fn move_column(w: &MainWindow, ctrl: &Rc<RefCell<Controller>>, from: i32, x: f32) {
     let order = STATE.with_borrow_mut(|st| {
-        let to = column_at(&st.order, x.max(0.0));
+        let to = column_at(&st.order, &st.widths, x.max(0.0));
         let from = from.max(0) as usize;
         if from == to {
             return None;
@@ -259,6 +287,27 @@ fn move_column(w: &MainWindow, ctrl: &Rc<RefCell<Controller>>, from: i32, x: f32
     }
 }
 
+/// The column at `i` is being resized to `rem` wide.
+fn resize(w: &MainWindow, i: i32, rem: f32) {
+    let changed = STATE.with_borrow_mut(|st| {
+        let c = *st.order.get(i.max(0) as usize)?;
+        let rem = rem.clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH);
+        (st.width(c) != rem).then(|| st.widths.insert(c.id().to_string(), rem))
+    });
+    if changed.is_some() {
+        show(w);
+    }
+}
+
+impl State {
+    fn width(&self, c: Column) -> f32 {
+        self.widths
+            .get(c.id())
+            .copied()
+            .unwrap_or_else(|| default_width(c))
+    }
+}
+
 fn ping_state(p: Ping) -> i32 {
     match p {
         Ping::Reply(ms) if ms < lanscan::SLOW_PING_MS => 1,
@@ -269,7 +318,7 @@ fn ping_state(p: Ping) -> i32 {
 
 /// Put the columns and the sorted rows on the page.
 fn show(w: &MainWindow) {
-    let (columns, rows, total) = STATE.with_borrow_mut(|st| {
+    let (rows, total) = STATE.with_borrow_mut(|st| {
         if let Some((col, descending)) = st.sort {
             lanscan::sort(&mut st.hosts, col, descending);
         }
@@ -281,7 +330,7 @@ fn show(w: &MainWindow) {
                 let col = LanColumn {
                     title: c.title().into(),
                     x,
-                    width: width(c),
+                    width: st.width(c),
                     sort: match st.sort {
                         Some((s, false)) if s == c => 1,
                         Some((s, true)) if s == c => 2,
@@ -289,7 +338,7 @@ fn show(w: &MainWindow) {
                     },
                     ping: c == Column::Ping,
                 };
-                x += width(c);
+                x += st.width(c);
                 col
             })
             .collect();
@@ -304,9 +353,9 @@ fn show(w: &MainWindow) {
                 }
             })
             .collect();
-        (columns, rows, x)
+        crate::app::set_if_changed(&st.columns, columns);
+        (rows, x)
     });
-    w.set_lan_columns(ModelRc::new(VecModel::from(columns)));
     w.set_lan_rows(ModelRc::new(VecModel::from(rows)));
     w.set_lan_table_width(total);
 }
@@ -421,10 +470,17 @@ pub(crate) mod tests {
     #[test]
     fn a_drop_lands_on_the_column_under_it() {
         let order = Column::ALL.to_vec();
-        assert_eq!(column_at(&order, 0.0), 0);
-        assert_eq!(column_at(&order, 7.9), 0);
-        assert_eq!(column_at(&order, 8.1), 1);
-        assert_eq!(column_at(&order, 999.0), order.len() - 1);
+        let none = BTreeMap::new();
+        assert_eq!(column_at(&order, &none, 0.0), 0);
+        assert_eq!(column_at(&order, &none, 7.9), 0);
+        assert_eq!(column_at(&order, &none, 8.1), 1);
+        assert_eq!(column_at(&order, &none, 999.0), order.len() - 1);
+        let wide = BTreeMap::from([("ipv4".to_string(), 20.0)]);
+        assert_eq!(
+            column_at(&order, &wide, 15.0),
+            0,
+            "a widened column is wider"
+        );
     }
 
     #[test]

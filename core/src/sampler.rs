@@ -49,6 +49,12 @@ pub struct Snapshot {
     pub processes: Vec<ProcessInfo>,
     pub process_count: usize,
     pub uptime_secs: u64,
+    /// Every process, for the Processes page; only filled in when asked
+    /// for with [`Sampler::set_all_processes`].
+    pub all_processes: Option<Vec<crate::procs::Proc>>,
+    /// Every volume, for the Storage page; only filled in when asked for
+    /// with [`Sampler::set_volumes`].
+    pub volumes: Option<Vec<crate::storage::Volume>>,
 }
 
 impl Snapshot {
@@ -110,6 +116,10 @@ pub struct Sampler {
     accel: crate::accel::Accel,
     last: Instant,
     samples: u64,
+    all_processes: bool,
+    volumes: bool,
+    /// User names, read again now and then (accounts rarely change).
+    users: Option<sysinfo::Users>,
 }
 
 impl Sampler {
@@ -130,12 +140,26 @@ impl Sampler {
             accel: Default::default(),
             last: Instant::now(),
             samples: 0,
+            all_processes: false,
+            volumes: false,
+            users: None,
         }
     }
 
     /// Change how many processes [`sample`](Self::sample) reports.
     pub fn set_top_n(&mut self, top_n: usize) {
         self.top_n = top_n;
+    }
+
+    /// Whether [`sample`](Self::sample) lists every process too (it costs
+    /// a few tens of milliseconds a sample).
+    pub fn set_all_processes(&mut self, on: bool) {
+        self.all_processes = on;
+    }
+
+    /// Whether [`sample`](Self::sample) lists every volume too.
+    pub fn set_volumes(&mut self, on: bool) {
+        self.volumes = on;
     }
 
     /// Read everything now. The first call after [`new`](Self::new) should
@@ -235,6 +259,14 @@ impl Sampler {
             processes: top_by_cpu(all, self.top_n),
             process_count,
             uptime_secs: System::uptime(),
+            volumes: self.volumes.then(crate::storage::volumes),
+            all_processes: self.all_processes.then(|| {
+                if self.users.is_none() || self.samples % 60 == 0 {
+                    self.users = Some(sysinfo::Users::new_with_refreshed_list());
+                }
+                let users = self.users.as_ref().expect("just set");
+                crate::procs::collect(&self.system, users)
+            }),
         }
     }
 }

@@ -10,10 +10,12 @@ import {
     CardInfo, SmallCard, SideItem, PerfGraph, PerfChart,
     InfoItem, InfoRow, InfoList, InfoTree,
     IconButton, LanColumn, LanRow, LanTable,
+    ProcColumn, ProcRow, ProcTable,
+    VolumeInfo, VolumeCard,
 } from "widgets.slint";
 
 // Re-exported so Rust can set the kit's Theme and our colors.
-export { Theme, MonitorColors, ProcessRow, CardInfo, PerfGraph, InfoItem, InfoRow, LanColumn, LanRow }
+export { Theme, MonitorColors, ProcessRow, CardInfo, PerfGraph, InfoItem, InfoRow, LanColumn, LanRow, ProcColumn, ProcRow, VolumeInfo }
 
 // Everything the Summary page shows besides the two lists. Rust fills it in
 // once per update (see monitor.rs); the strings are already formatted and the
@@ -128,8 +130,39 @@ export component MainWindow inherits Window {
     callback lan-clear();
     callback lan-sort(int);
     callback lan-move-column(int, float);
-    // The page on show: 0 Summary, 1 Performance, 2 System Info, 3 Network.
+    callback lan-resize-column(int, float);
+    callback lan-resize-done();
+    // The Processes page (see proc_page.rs).
+    in property <[ProcColumn]> proc-columns: [];
+    in property <[ProcRow]> proc-rows: [];
+    in property <float> proc-table-width: 0;
+    in-out property <string> proc-filter: "";
+    in property <string> proc-status: "";
+    in property <int> proc-selected-count: 0;
+    in property <bool> show-stop-confirm: false;
+    in property <string> stop-confirm-title: "";
+    in property <string> stop-confirm-text: "";
+    callback proc-opened();
+    callback proc-sort(int);
+    callback proc-move-column(int, float);
+    callback proc-resize-column(int, float);
+    callback proc-resize-done();
+    callback proc-toggle(int);
+    callback proc-select(int, bool, bool);
+    callback proc-filter-changed(string);
+    callback proc-stop();
+    callback proc-stop-confirmed();
+    callback proc-stop-cancel();
+    // The Storage page (see storage_page.rs).
+    in property <[VolumeInfo]> volumes: [];
+    in property <string> storage-status: "";
+    callback storage-opened();
+    // The page on show: 0 Summary, 1 CPU/GPU/NPU, 2 System Info, 3 Network,
+    // 4 Processes, 5 Storage. (The sidebar lists them in a different order.)
     in-out property <int> page: 0;
+    // Any change of page (the donation splash counts them).
+    callback page-switched();
+    changed page => { root.page-switched(); }
     // The Performance page's cores in a grid of at most 8 columns, with the
     // rows as even as can be (18 cores: 3 rows of 6).
     property <int> core-rows: ceil(root.perf-cores.length / 8);
@@ -234,11 +267,34 @@ export component MainWindow inherits Window {
                     clicked => { root.page = 0; }
                 }
                 SideItem {
-                    text: "Performance";
+                    text: "CPU/GPU/NPU";
                     selected: root.page == 1;
                     clicked => { root.page = 1; }
                 }
-                SideItem { text: "Processes"; enabled: false; }
+                SideItem {
+                    text: "Network";
+                    selected: root.page == 3;
+                    clicked => {
+                        root.page = 3;
+                        root.lan-opened();
+                    }
+                }
+                SideItem {
+                    text: "Processes";
+                    selected: root.page == 4;
+                    clicked => {
+                        root.page = 4;
+                        root.proc-opened();
+                    }
+                }
+                SideItem {
+                    text: "Storage";
+                    selected: root.page == 5;
+                    clicked => {
+                        root.page = 5;
+                        root.storage-opened();
+                    }
+                }
                 SideItem {
                     text: "System Info";
                     selected: root.page == 2;
@@ -247,15 +303,6 @@ export component MainWindow inherits Window {
                         if root.info-selected < 0 {
                             root.info-select(0);
                         }
-                    }
-                }
-                SideItem { text: "Disks"; enabled: false; }
-                SideItem {
-                    text: "Network";
-                    selected: root.page == 3;
-                    clicked => {
-                        root.page = 3;
-                        root.lan-opened();
                     }
                 }
                 Rectangle { vertical-stretch: 1; }
@@ -548,7 +595,7 @@ export component MainWindow inherits Window {
             spacing: 12px;
 
             Text {
-                text: "Performance";
+                text: "CPU/GPU/NPU";
                 color: Theme.text;
                 font-size: 2rem;
                 height: 2.6rem;
@@ -698,6 +745,107 @@ export component MainWindow inherits Window {
             }
         }
 
+        // ---- The Processes page -------------------------------------------
+        // Applications, then background processes, each with its children.
+        if root.page == 4: VerticalLayout {
+            horizontal-stretch: 1;
+            padding: 14px;
+            spacing: 10px;
+
+            HorizontalLayout {
+                height: 2.6rem;
+                spacing: 8px;
+                Text {
+                    text: "Processes";
+                    color: Theme.text;
+                    font-size: 2rem;
+                    vertical-alignment: center;
+                }
+                Rectangle { width: 1rem; }
+                IconButton {
+                    y: (parent.height - self.height) / 2;
+                    label: "Stop Process";
+                    // A stop sign: a red octagon with a white border and bar.
+                    icon-size: 1.4rem;
+                    commands: "M 5.1 0.5 L 10.9 0.5 L 15.5 5.1 L 15.5 10.9 L 10.9 15.5 L 5.1 15.5 L 0.5 10.9 L 0.5 5.1 Z";
+                    inner: "M 5.6 1.8 L 10.4 1.8 L 14.2 5.6 L 14.2 10.4 L 10.4 14.2 L 5.6 14.2 L 1.8 10.4 L 1.8 5.6 Z M 4.5 8 L 11.5 8";
+                    tone: #e5281d;
+                    enabled: root.proc-selected-count > 0;
+                    clicked => { root.proc-stop(); }
+                }
+                Rectangle { width: 0.5rem; }
+                LineEdit {
+                    y: (parent.height - self.height) / 2;
+                    horizontal-stretch: 1;
+                    accessible-label: "Filter";
+                    placeholder-text: "Filter: name, PID or user, or  name: safari  status: running  pid: 1234  user: root";
+                    text <=> root.proc-filter;
+                    edited(t) => { root.proc-filter-changed(t); }
+                }
+            }
+
+            Panel {
+                vertical-stretch: 1;
+                ProcTable {
+                    x: 1px;
+                    y: 1px;
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
+                    columns: root.proc-columns;
+                    rows: root.proc-rows;
+                    total-width: root.proc-table-width;
+                    sort(c) => { root.proc-sort(c); }
+                    move-column(from, x) => { root.proc-move-column(from, x); }
+                    resize-column(c, w) => { root.proc-resize-column(c, w); }
+                    resize-done => { root.proc-resize-done(); }
+                    toggle(r) => { root.proc-toggle(r); }
+                    select(r, add, range) => { root.proc-select(r, add, range); }
+                }
+            }
+
+            Text {
+                text: root.proc-status;
+                color: Theme.muted-text;
+                font-size: 0.85rem;
+                overflow: elide;
+            }
+        }
+
+        // ---- The Storage page ---------------------------------------------
+        // A card for every volume, with a bar of the space used.
+        if root.page == 5: VerticalLayout {
+            horizontal-stretch: 1;
+            padding: 14px;
+            spacing: 12px;
+
+            Text {
+                text: "Storage";
+                color: Theme.text;
+                font-size: 2rem;
+                height: 2.6rem;
+            }
+
+            Flickable {
+                vertical-stretch: 1;
+                content-height: cards.preferred-height;
+                cards := VerticalLayout {
+                    width: parent.width;
+                    spacing: 12px;
+                    alignment: start;
+                    for v in root.volumes: VolumeCard {
+                        info: v;
+                        tone: v.network ? MonitorColors.c-network : MonitorColors.c-disk;
+                    }
+                }
+            }
+
+            Text {
+                text: root.storage-status;
+                color: Theme.muted-text;
+                font-size: 0.85rem;
+            }
+        }
+
         // ---- The Network page ---------------------------------------------
         // A scan of the devices on one interface's LAN.
         if root.page == 3: VerticalLayout {
@@ -782,6 +930,8 @@ export component MainWindow inherits Window {
                     total-width: root.lan-table-width;
                     sort(c) => { root.lan-sort(c); }
                     move-column(from, x) => { root.lan-move-column(from, x); }
+                    resize-column(c, w) => { root.lan-resize-column(c, w); }
+                    resize-done => { root.lan-resize-done(); }
                 }
             }
 
@@ -803,6 +953,47 @@ export component MainWindow inherits Window {
     }
 
     // ---- Dialogs ---------------------------------------------------------
+    // Asks before stopping processes: it can't be undone.
+    if root.show-stop-confirm: DialogScrim {
+        dismiss => { root.proc-stop-cancel(); }
+        Rectangle {
+            width: 26rem;
+            height: stop-card.preferred-height;
+            background: Theme.card-bg;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Theme.border;
+            stop-card := VerticalLayout {
+                padding: 18px;
+                spacing: 12px;
+                Text {
+                    text: root.stop-confirm-title;
+                    color: Theme.text;
+                    font-size: 1.15rem;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.stop-confirm-text;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    Button {
+                        text: "Cancel";
+                        clicked => { root.proc-stop-cancel(); }
+                    }
+                    Button {
+                        text: "Stop";
+                        primary: true;
+                        clicked => { root.proc-stop-confirmed(); }
+                    }
+                }
+            }
+        }
+    }
     if root.show-about: AboutDialog {
         app-name: "ManxMonitor";
         version: root.app-version;

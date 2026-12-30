@@ -439,6 +439,8 @@ mod tests {
             ],
             process_count: 321,
             uptime_secs: 3 * 3600,
+            all_processes: None,
+            volumes: None,
         }
     }
 

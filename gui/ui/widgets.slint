@@ -511,6 +511,9 @@ export component InfoTree inherits Rectangle {
 // box, filled or stroked.
 export component IconButton inherits Rectangle {
     in property <string> commands;
+    // An optional second path drawn on top in white (a stop sign's border).
+    in property <string> inner;
+    in property <length> icon-size: 1.05rem;
     in property <bool> filled: true;
     in property <string> label;
     in property <bool> enabled: true;
@@ -532,8 +535,8 @@ export component IconButton inherits Rectangle {
         }
     }
     Path {
-        width: 1.05rem;
-        height: 1.05rem;
+        width: root.icon-size;
+        height: root.icon-size;
         viewbox-width: 16;
         viewbox-height: 16;
         commands: root.commands;
@@ -542,6 +545,16 @@ export component IconButton inherits Rectangle {
         stroke-width: 1.5px;
         stroke-line-cap: round;
         stroke-line-join: round;
+    }
+    if root.inner != "": Path {
+        width: root.icon-size;
+        height: root.icon-size;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: root.inner;
+        fill: transparent;
+        stroke: root.enabled ? #ffffff : MonitorColors.panel;
+        stroke-width: 1px;
     }
     area := TouchArea {
         enabled: root.enabled;
@@ -578,6 +591,9 @@ export component LanTable inherits Rectangle {
     in property <color> accent: MonitorColors.c-cpu;
     callback sort(int);
     // A column dragged from `from` and dropped at `x` rem into the table.
+    // A column's new width in rem while its edge is dragged, then done.
+    callback resize-column(int, float);
+    callback resize-done();
     callback move-column(/* from */ int, /* x */ float);
 
     property <length> row-h: 1.75rem;
@@ -663,6 +679,34 @@ export component LanTable inherits Rectangle {
                     }
                 }
             }
+            // The right edge resizes the column.
+            Rectangle {
+                x: parent.width - 6px;
+                width: 6px;
+                accessible-role: none;
+                background: resize-area.has-hover || resize-area.pressed ? root.accent.with-alpha(0.6) : transparent;
+                resize-area := TouchArea {
+                    property <length> start-width;
+                    property <length> start-x;
+                    mouse-cursor: col-resize;
+                    pointer-event(e) => {
+                        if e.button == PointerEventButton.left {
+                            if e.kind == PointerEventKind.down {
+                                // In window coordinates: the handle moves as the column grows.
+                                self.start-x = self.absolute-position.x + self.mouse-x;
+                                self.start-width = col.width * 1rem;
+                            } else if e.kind == PointerEventKind.up {
+                                root.resize-done();
+                            }
+                        }
+                    }
+                    moved => {
+                        if self.pressed {
+                            root.resize-column(c, (self.start-width + self.absolute-position.x + self.mouse-x - self.start-x) / 1rem);
+                        }
+                    }
+                }
+            }
         }
         // Where a dragged column will land.
         if root.dragging: Rectangle {
@@ -708,6 +752,352 @@ export component LanTable inherits Rectangle {
                     vertical-alignment: center;
                     overflow: elide;
                 }
+            }
+        }
+    }
+}
+
+// ---- Processes -----------------------------------------------------------------
+
+// A column of the process table. Positions and widths are in rem.
+export struct ProcColumn {
+    title: string,
+    x: float,
+    width: float,
+    // 0 not sorted, 1 ascending, 2 descending.
+    sort: int,
+    right: bool,
+    // The column that holds the tree (indentation and arrows).
+    tree: bool,
+}
+
+// One visible row: a group heading ("Applications (11)") or a process.
+export struct ProcRow {
+    // One string per column, in column order; a heading's title in cells[0].
+    cells: [string],
+    group: bool,
+    depth: int,
+    has-children: bool,
+    open: bool,
+    selected: bool,
+}
+
+// The process tree: a header that sorts on click and reorders on drag, over
+// rows that scroll, open and close, and select (Cmd/Ctrl-click adds,
+// Shift-click selects a range).
+export component ProcTable inherits Rectangle {
+    in property <[ProcColumn]> columns;
+    in property <[ProcRow]> rows;
+    in property <float> total-width;
+    in property <color> accent: MonitorColors.c-cpu;
+    callback sort(int);
+    // A column's new width in rem while its edge is dragged, then done.
+    callback resize-column(int, float);
+    callback resize-done();
+    callback move-column(int, float);
+    callback toggle(int);
+    callback select(/* row */ int, /* add */ bool, /* range */ bool);
+
+    property <length> row-h: 1.75rem;
+    property <length> header-h: 1.9rem;
+    property <int> drag-from: -1;
+    property <bool> dragging: false;
+    property <length> press-x;
+    property <length> drag-x;
+    clip: true;
+
+    Rectangle {
+        y: 0;
+        height: root.header-h;
+        background: MonitorColors.chart-bg;
+        clip: true;
+        for col[c] in root.columns: Rectangle {
+            x: col.x * 1rem + lv.content-x;
+            width: col.width * 1rem;
+            height: root.header-h;
+            background: root.dragging && root.drag-from == c ? root.accent.with-alpha(0.25)
+                : (col.sort != 0 ? root.accent.with-alpha(0.10) : transparent);
+            accessible-role: button;
+            accessible-label: col.title;
+            accessible-description: col.sort == 1 ? "sorted ascending"
+                : (col.sort == 2 ? "sorted descending" : "");
+            accessible-action-default => { root.sort(c); }
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 6px;
+                spacing: 4px;
+                Text {
+                    accessible-role: none;
+                    text: col.title;
+                    color: Theme.text;
+                    font-weight: col.sort != 0 ? 700 : 400;
+                    font-size: 0.9rem;
+                    vertical-alignment: center;
+                    horizontal-alignment: col.right ? right : left;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                if col.sort != 0: Path {
+                    width: 0.55rem;
+                    height: 0.55rem;
+                    y: (parent.height - self.height) / 2;
+                    viewbox-width: 10;
+                    viewbox-height: 10;
+                    commands: col.sort == 1 ? "M 0 9 L 10 9 L 5 1 Z" : "M 0 1 L 10 1 L 5 9 Z";
+                    fill: root.accent;
+                }
+            }
+            Rectangle {
+                x: parent.width - 1px;
+                width: 1px;
+                background: MonitorColors.separator;
+            }
+            TouchArea {
+                mouse-cursor: root.dragging ? grabbing : pointer;
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.left {
+                        if e.kind == PointerEventKind.down {
+                            root.drag-from = c;
+                            root.press-x = parent.x + self.mouse-x;
+                            root.drag-x = root.press-x;
+                            root.dragging = false;
+                        } else if e.kind == PointerEventKind.up {
+                            if root.dragging {
+                                root.move-column(c, (root.drag-x - lv.content-x) / 1rem);
+                            } else if root.drag-from == c {
+                                root.sort(c);
+                            }
+                            root.dragging = false;
+                            root.drag-from = -1;
+                        }
+                    }
+                }
+                moved => {
+                    if self.pressed {
+                        root.drag-x = parent.x + self.mouse-x;
+                        if abs(root.drag-x - root.press-x) > 6px {
+                            root.dragging = true;
+                        }
+                    }
+                }
+            }
+            // The right edge resizes the column.
+            Rectangle {
+                x: parent.width - 6px;
+                width: 6px;
+                accessible-role: none;
+                background: resize-area.has-hover || resize-area.pressed ? root.accent.with-alpha(0.6) : transparent;
+                resize-area := TouchArea {
+                    property <length> start-width;
+                    property <length> start-x;
+                    mouse-cursor: col-resize;
+                    pointer-event(e) => {
+                        if e.button == PointerEventButton.left {
+                            if e.kind == PointerEventKind.down {
+                                // In window coordinates: the handle moves as the column grows.
+                                self.start-x = self.absolute-position.x + self.mouse-x;
+                                self.start-width = col.width * 1rem;
+                            } else if e.kind == PointerEventKind.up {
+                                root.resize-done();
+                            }
+                        }
+                    }
+                    moved => {
+                        if self.pressed {
+                            root.resize-column(c, (self.start-width + self.absolute-position.x + self.mouse-x - self.start-x) / 1rem);
+                        }
+                    }
+                }
+            }
+        }
+        if root.dragging: Rectangle {
+            x: root.drag-x - 1px;
+            width: 2px;
+            background: root.accent;
+        }
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: MonitorColors.separator;
+        }
+    }
+
+    lv := ListView {
+        y: root.header-h;
+        width: root.width;
+        height: root.height - root.header-h;
+        content-width: max(self.width, root.total-width * 1rem);
+        for row[r] in root.rows: Rectangle {
+            height: root.row-h;
+            width: lv.content-width;
+            background: row.selected ? root.accent.with-alpha(0.28)
+                : (row.group ? MonitorColors.chart-bg
+                    : (Math.mod(r, 2) == 1 ? MonitorColors.grid : transparent));
+            accessible-role: list-item;
+            accessible-label: row.cells.length > 0 ? row.cells[0] : "";
+            accessible-item-selected: row.selected;
+            accessible-expandable: row.has-children || row.group;
+            accessible-expanded: row.open;
+            accessible-action-default => { root.select(r, false, false); }
+            // Selecting comes first, so the arrow (drawn later) gets its own clicks.
+            TouchArea {
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                        root.select(r, e.modifiers.control || e.modifiers.meta, e.modifiers.shift);
+                    }
+                }
+            }
+            if row.group: HorizontalLayout {
+                padding-left: 6px;
+                spacing: 6px;
+                Rectangle {
+                    width: 0.9rem;
+                    Path {
+                        width: 0.55rem;
+                        height: 0.55rem;
+                        viewbox-width: 10;
+                        viewbox-height: 10;
+                        commands: row.open ? "M 0 2 L 10 2 L 5 9 Z" : "M 2 0 L 9 5 L 2 10 Z";
+                        fill: Theme.muted-text;
+                    }
+                }
+                Text {
+                    text: row.cells[0];
+                    color: Theme.text;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+            }
+            if !row.group: Rectangle {
+                for cell[c] in row.cells: Rectangle {
+                    x: root.columns[c].x * 1rem;
+                    width: root.columns[c].width * 1rem;
+                    property <length> indent: root.columns[c].tree ? 6px + row.depth * 1.1rem + 1.1rem : 8px;
+                    if root.columns[c].tree && row.has-children: Path {
+                        x: 6px + row.depth * 1.1rem + 0.2rem;
+                        width: 0.55rem;
+                        height: 0.55rem;
+                        viewbox-width: 10;
+                        viewbox-height: 10;
+                        commands: row.open ? "M 0 2 L 10 2 L 5 9 Z" : "M 2 0 L 9 5 L 2 10 Z";
+                        fill: row.open ? root.accent : Theme.muted-text;
+                    }
+                    Text {
+                        x: parent.indent;
+                        width: parent.width - parent.indent - 8px;
+                        text: cell;
+                        color: Theme.text;
+                        font-size: 0.9rem;
+                        vertical-alignment: center;
+                        horizontal-alignment: root.columns[c].right ? right : left;
+                        overflow: elide;
+                    }
+                }
+            }
+            // The arrow (and, for a heading, the whole row) opens and closes.
+            if row.group: TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.toggle(r); }
+            }
+            for col[c] in root.columns: Rectangle {
+                if col.tree && !row.group && row.has-children: TouchArea {
+                    x: col.x * 1rem + 6px + row.depth * 1.1rem - 2px;
+                    width: 1.2rem;
+                    height: root.row-h;
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle(r); }
+                }
+            }
+        }
+    }
+}
+
+// ---- Storage -------------------------------------------------------------------
+
+// One volume on the Storage page. The strings are already formatted.
+export struct VolumeInfo {
+    name: string,
+    mount: string,
+    // "Startup disk · apfs", "Network · smbfs · read-only".
+    detail: string,
+    total: string,
+    used: string,
+    free: string,
+    // Used space, 0 to 1.
+    fraction: float,
+    network: bool,
+}
+
+// A volume: its name over a bar of the space used, with the total, the
+// used and the free space around it.
+export component VolumeCard inherits Rectangle {
+    in property <VolumeInfo> info;
+    in property <color> tone: MonitorColors.c-disk;
+    // The bar turns amber, then red, as the volume fills.
+    property <color> bar: root.info.fraction >= 0.95 ? #ff3b30
+        : (root.info.fraction >= 0.85 ? #ffb000 : root.tone);
+    background: MonitorColors.panel;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: MonitorColors.panel-border;
+    accessible-role: groupbox;
+    accessible-label: root.info.name;
+    accessible-value: root.info.used + ", " + root.info.free + " of " + root.info.total;
+    VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 10px;
+            Text {
+                accessible-role: none;
+                text: root.info.name;
+                color: Theme.text;
+                font-size: 1.3rem;
+                font-weight: 700;
+                vertical-alignment: bottom;
+                overflow: elide;
+            }
+            Text {
+                accessible-role: none;
+                text: root.info.mount + "  ·  " + root.info.detail;
+                color: Theme.muted-text;
+                font-size: 0.8rem;
+                vertical-alignment: bottom;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            Text {
+                accessible-role: none;
+                text: root.info.total;
+                color: Theme.muted-text;
+                font-size: 1.05rem;
+                vertical-alignment: bottom;
+            }
+        }
+        Rectangle {
+            height: 0.9rem;
+            border-radius: self.height / 2;
+            background: MonitorColors.chart-bg;
+            clip: true;
+            Rectangle {
+                x: 0;
+                width: parent.width * root.info.fraction;
+                border-radius: parent.border-radius;
+                background: root.bar;
+            }
+        }
+        HorizontalLayout {
+            Text {
+                accessible-role: none;
+                text: root.info.used;
+                color: Theme.muted-text;
+                horizontal-stretch: 1;
+            }
+            Text {
+                accessible-role: none;
+                text: root.info.free;
+                color: Theme.muted-text;
             }
         }
     }

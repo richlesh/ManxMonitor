@@ -13,28 +13,51 @@ use std::time::{Duration, Instant};
 use manxmonitor_core::Sampler;
 use slint::{ComponentHandle, ModelRc, SharedPixelBuffer, SharedString, VecModel};
 
-use crate::license_mgr::{self, Settings, INTERVALS_MS, NAG_EVERY, TOP_COUNTS};
+use crate::license_mgr::{self, Settings, INTERVALS_MS, NAG_EVERY, NAG_EVERY_SWITCHES, TOP_COUNTS};
 use crate::monitor::{Monitor, Update};
 use crate::schemes;
 
 slint::include_modules!();
 
 /// What the sampling thread reads, and the window changes.
-struct Shared {
+pub(crate) struct Shared {
     interval_ms: AtomicU64,
     top_n: AtomicUsize,
     stop: AtomicBool,
+    /// List every process (while the Processes page is on show).
+    pub(crate) procs_wanted: AtomicBool,
+    /// List every volume (while the Storage page is on show).
+    pub(crate) storage_wanted: AtomicBool,
 }
 
 /// The persisted settings, the dialog snapshots used to revert live previews on
 /// Cancel, and the sampling thread's controls.
 pub(crate) struct Controller {
     pub(crate) settings: Settings,
-    shared: Arc<Shared>,
+    pub(crate) shared: Arc<Shared>,
     /// Theme (dark?) captured when the Settings dialog opened.
     theme_before_settings: bool,
     /// Font-size index captured when the Settings dialog opened.
     font_index_before_settings: i32,
+    /// Page switches this session (for the donation splash).
+    page_switches: u64,
+    /// Closes the donation splash after a while.
+    splash_timer: slint::Timer,
+}
+
+/// Show the donation splash; it closes itself after 20 s.
+fn show_splash(w: &MainWindow, ctrl: &Rc<RefCell<Controller>>) {
+    w.set_show_splash(true);
+    let handle = w.as_weak();
+    ctrl.borrow().splash_timer.start(
+        slint::TimerMode::SingleShot,
+        Duration::from_secs(20),
+        move || {
+            if let Some(w) = handle.upgrade() {
+                w.set_show_splash(false);
+            }
+        },
+    );
 }
 
 pub fn run() -> Result<(), slint::PlatformError> {
@@ -58,23 +81,12 @@ pub fn run() -> Result<(), slint::PlatformError> {
     #[cfg(not(target_os = "macos"))]
     window.set_use_slint_menubar(true);
 
-    // Count this start; every NAG_EVERY-th one an unlicensed user sees the
-    // donation splash (it closes itself after 20 s).
-    let splash_timer = slint::Timer::default();
+    // Count this start; an unlicensed user sees the donation splash on every
+    // start (and every NAG_EVERY_SWITCHES-th page switch, see page-switched).
     let due = ctrl.borrow_mut().settings.register_use(NAG_EVERY);
     let _ = ctrl.borrow().settings.save();
     if due {
-        window.set_show_splash(true);
-        let handle = window.as_weak();
-        splash_timer.start(
-            slint::TimerMode::SingleShot,
-            Duration::from_secs(20),
-            move || {
-                if let Some(w) = handle.upgrade() {
-                    w.set_show_splash(false);
-                }
-            },
-        );
+        show_splash(&window, &ctrl);
     }
 
     start_sampler(&window, ctrl.borrow().shared.clone());
@@ -104,12 +116,16 @@ fn build_window(
         interval_ms: AtomicU64::new(settings.refresh_ms),
         top_n: AtomicUsize::new(settings.top_n),
         stop: AtomicBool::new(false),
+        procs_wanted: AtomicBool::new(false),
+        storage_wanted: AtomicBool::new(false),
     });
     let ctrl = Rc::new(RefCell::new(Controller {
         settings,
         shared,
         theme_before_settings: true,
         font_index_before_settings: 0,
+        page_switches: 0,
+        splash_timer: slint::Timer::default(),
     }));
 
     window.set_app_version(SharedString::from(env!("CARGO_PKG_VERSION")));
@@ -150,6 +166,8 @@ fn build_window(
     wire_callbacks(&window, &ctrl);
     crate::info_page::init(&window);
     crate::lan_page::init(&window, &ctrl);
+    crate::proc_page::init(&window, &ctrl);
+    crate::storage_page::init(&window, &ctrl);
     Ok((window, ctrl))
 }
 
@@ -163,10 +181,27 @@ fn start_sampler(window: &MainWindow, shared: Arc<Shared>) {
         std::thread::sleep(Duration::from_millis(500));
         while !shared.stop.load(Ordering::Relaxed) {
             sampler.set_top_n(shared.top_n.load(Ordering::Relaxed));
-            let snap = sampler.sample();
+            sampler.set_all_processes(shared.procs_wanted.load(Ordering::Relaxed));
+            sampler.set_volumes(shared.storage_wanted.load(Ordering::Relaxed));
+            let mut snap = sampler.sample();
+            let all = snap.all_processes.take();
+            let volumes = snap.volumes.take();
             let update = monitor.update(&snap, shared.interval_ms.load(Ordering::Relaxed));
+            let sh = shared.clone();
             if weak
-                .upgrade_in_event_loop(move |w| apply_update(&w, update))
+                .upgrade_in_event_loop(move |w| {
+                    apply_update(&w, update);
+                    if let Some(all) = all {
+                        crate::proc_page::update(&w, all);
+                    }
+                    if let Some(v) = volumes {
+                        crate::storage_page::update(&w, &v);
+                    }
+                    sh.procs_wanted
+                        .store(crate::proc_page::wanted(&w), Ordering::Relaxed);
+                    sh.storage_wanted
+                        .store(crate::storage_page::wanted(&w), Ordering::Relaxed);
+                })
                 .is_err()
             {
                 break; // the window is gone
@@ -181,6 +216,22 @@ fn start_sampler(window: &MainWindow, shared: Arc<Shared>) {
             }
         }
     });
+}
+
+/// Bring a model's rows up to date, changing only the rows that differ.
+/// Replacing a table's headings would rebuild them, which drops a drag or
+/// a resize that is under way.
+pub(crate) fn set_if_changed<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>) {
+    use slint::Model;
+    if model.row_count() != rows.len() {
+        model.set_vec(rows);
+        return;
+    }
+    for (i, r) in rows.into_iter().enumerate() {
+        if model.row_data(i).as_ref() != Some(&r) {
+            model.set_row_data(i, r);
+        }
+    }
 }
 
 /// Put one update on the page.
@@ -239,6 +290,22 @@ fn wire_callbacks(window: &MainWindow, ctrl: &Rc<RefCell<Controller>>) {
         move || {
             if let Some(w) = handle.upgrade() {
                 w.set_show_about(false);
+            }
+        }
+    });
+    window.on_page_switched({
+        let handle = window.as_weak();
+        let ctrl = ctrl.clone();
+        move || {
+            let due = {
+                let mut c = ctrl.borrow_mut();
+                c.page_switches += 1;
+                c.page_switches % NAG_EVERY_SWITCHES == 0 && !c.settings.is_licensed()
+            };
+            if let Some(w) = handle.upgrade() {
+                if due {
+                    show_splash(&w, &ctrl);
+                }
             }
         }
     });
@@ -564,13 +631,40 @@ mod tests {
             ],
             process_count: 99,
             uptime_secs: 100,
+            all_processes: None,
+            volumes: None,
+        }
+    }
+
+    #[test]
+    fn the_sidebar_lists_the_pages_in_order() {
+        let (w, _c, _home) = window();
+        let y = |label: &str| {
+            ElementHandle::find_by_accessible_label(&w, label)
+                .find(|e| {
+                    e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button)
+                })
+                .unwrap_or_else(|| panic!("no {label}"))
+                .absolute_position()
+                .y
+        };
+        let order = [
+            "Summary",
+            "CPU/GPU/NPU",
+            "Network",
+            "Processes",
+            "Storage",
+            "System Info",
+        ];
+        for pair in order.windows(2) {
+            assert!(y(pair[0]) < y(pair[1]), "{} above {}", pair[0], pair[1]);
         }
     }
 
     #[test]
     fn the_page_shows_the_sidebar_and_the_numbers_of_an_update() {
         let (w, _c, _home) = window();
-        for item in ["Summary", "Performance", "Processes", "Settings", "Colors"] {
+        for item in ["Summary", "CPU/GPU/NPU", "Processes", "Settings", "Colors"] {
             assert!(shown(&w, item), "{item}");
         }
         apply_update(&w, Monitor::new().update(&snapshot(), 1000));
@@ -590,7 +684,7 @@ mod tests {
         let (w, _c, _home) = window();
         apply_update(&w, Monitor::new().update(&snapshot(), 1000));
         assert!(!shown(&w, "Core 1"), "the Summary page is on show");
-        press(&w, "Performance");
+        press(&w, "CPU/GPU/NPU");
         assert_eq!(w.get_page(), 1);
         for label in [
             "Core 1",
@@ -615,8 +709,7 @@ mod tests {
         );
         press(&w, "Summary");
         assert!(shown(&w, "TOP 2 CPU PROCESSES"));
-        press(&w, "Processes");
-        assert_eq!(w.get_page(), 0, "pages not built yet do nothing");
+        assert!(!shown(&w, "Disks"), "renamed Storage");
     }
 
     #[test]
@@ -709,6 +802,178 @@ mod tests {
     }
 
     #[test]
+    fn the_processes_page_shows_a_tree_that_sorts_filters_and_stops() {
+        let (w, c, _home) = window();
+        press(&w, "Processes");
+        assert_eq!(w.get_page(), crate::proc_page::PAGE);
+        assert!(c.borrow().shared.procs_wanted.load(Ordering::Relaxed));
+        assert!(shown(&w, "Stop Process") && shown(&w, "Filter"));
+        assert!(shown(&w, "Threads") && shown(&w, "CPU Time"));
+        crate::proc_page::tests::exercise(&w, &c);
+        // The confirmation dialog's buttons.
+        w.invoke_proc_stop();
+        assert!(shown(&w, "Cancel"));
+        press(&w, "Cancel");
+        assert!(!w.get_show_stop_confirm());
+        // Order and sort come back in a new window.
+        drop(w);
+        let (w2, _c2) = build_window(Settings::load()).unwrap();
+        assert_eq!(w2.get_proc_columns().row_data(0).unwrap().title, "PID");
+        assert_eq!(w2.get_proc_columns().row_data(0).unwrap().sort, 2);
+    }
+
+    #[test]
+    fn the_process_headings_move_on_drag_both_ways() {
+        let (w, _c, _home) = window();
+        press(&w, "Processes");
+        crate::proc_page::update(&w, crate::proc_page::tests::sample());
+        let title = |i: usize| w.get_proc_columns().row_data(i).unwrap().title.to_string();
+        let header = |label: &str| {
+            ElementHandle::find_by_accessible_label(&w, label)
+                .find(|e| {
+                    e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button)
+                })
+                .unwrap()
+        };
+        let centre = |label: &str| {
+            let e = header(label);
+            e.absolute_position().x + e.size().width / 2.0
+        };
+        // Name onto the middle of PID: they swap.
+        drag(&w, "Name", centre("PID") - centre("Name"));
+        assert_eq!(
+            (title(0), title(1)),
+            ("PID".into(), "Name".into()),
+            "moved right"
+        );
+        // Name back onto the middle of PID: first again.
+        drag(&w, "Name", centre("PID") - centre("Name"));
+        assert_eq!(
+            (title(0), title(1)),
+            ("Name".into(), "PID".into()),
+            "moved back left"
+        );
+        // Memory onto Name.
+        drag(&w, "Memory", centre("Name") - centre("Memory"));
+        assert_eq!(title(0), "Memory");
+
+        // A drag that spans an update from the sampling thread (once a
+        // second) still lands.
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let e = header("PID");
+        let (p, size) = (e.absolute_position(), e.size());
+        let y = p.y + size.height / 2.0;
+        let start = p.x + size.width / 2.0;
+        let to = centre("Memory");
+        let win = w.window();
+        let button = PointerEventButton::Left;
+        let at = |x: f32| slint::LogicalPosition::new(x, y);
+        win.dispatch_event(WindowEvent::PointerMoved {
+            position: at(start),
+        });
+        win.dispatch_event(WindowEvent::PointerPressed {
+            position: at(start),
+            button,
+        });
+        win.dispatch_event(WindowEvent::PointerMoved {
+            position: at((start + to) / 2.0),
+        });
+        crate::proc_page::update(&w, crate::proc_page::tests::sample());
+        win.dispatch_event(WindowEvent::PointerMoved { position: at(to) });
+        win.dispatch_event(WindowEvent::PointerReleased {
+            position: at(to),
+            button,
+        });
+        assert_eq!(title(0), "PID", "dropped despite the update");
+    }
+
+    /// Drag the right edge of the heading labelled `label` by `dx`.
+    fn drag_edge(w: &MainWindow, label: &str, dx: f32) {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let e = ElementHandle::find_by_accessible_label(w, label)
+            .find(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button))
+            .unwrap();
+        let (p, size) = (e.absolute_position(), e.size());
+        let at = |x: f32| {
+            slint::LogicalPosition::new(p.x + size.width - 3.0 + x, p.y + size.height / 2.0)
+        };
+        let (win, button) = (w.window(), PointerEventButton::Left);
+        win.dispatch_event(WindowEvent::PointerMoved { position: at(0.0) });
+        win.dispatch_event(WindowEvent::PointerPressed {
+            position: at(0.0),
+            button,
+        });
+        for step in 1..=5 {
+            win.dispatch_event(WindowEvent::PointerMoved {
+                position: at(dx * step as f32 / 5.0),
+            });
+        }
+        win.dispatch_event(WindowEvent::PointerReleased {
+            position: at(dx),
+            button,
+        });
+    }
+
+    #[test]
+    fn column_edges_resize_and_the_widths_are_remembered() {
+        let (w, c, _home) = window();
+        let rem = w.get_base_font_size();
+        press(&w, "Processes");
+        crate::proc_page::update(&w, crate::proc_page::tests::sample());
+        let col = |i: usize| w.get_proc_columns().row_data(i).unwrap();
+        let (name_w, pid_x) = (col(0).width, col(1).x);
+        drag_edge(&w, "Name", 3.0 * rem);
+        assert!(
+            (col(0).width - (name_w + 3.0)).abs() < 0.05,
+            "{} wide",
+            col(0).width
+        );
+        assert!(
+            (col(1).x - (pid_x + 3.0)).abs() < 0.05,
+            "the next column moves over"
+        );
+        assert!((c.borrow().settings.proc_widths["name"] - col(0).width).abs() < 1e-4);
+        // A click on the heading still sorts; the edge doesn't.
+        assert_eq!(col(0).sort, 1);
+        // Narrower than the minimum stops at the minimum.
+        drag_edge(&w, "PID", -50.0 * rem);
+        assert_eq!(col(1).width, crate::license_mgr::MIN_COLUMN_WIDTH);
+
+        press(&w, "Network");
+        let lan = |i: usize| w.get_lan_columns().row_data(i).unwrap();
+        let mac_w = lan(2).width;
+        drag_edge(&w, "MAC Address", 4.0 * rem);
+        assert!((lan(2).width - (mac_w + 4.0)).abs() < 0.05);
+        assert!(c.borrow().settings.lan_widths.contains_key("mac"));
+
+        drop(w);
+        let (w2, _c2) = build_window(Settings::load()).unwrap();
+        let w2c = w2.get_proc_columns().row_data(0).unwrap();
+        assert!(
+            (w2c.width - (name_w + 3.0)).abs() < 0.05,
+            "kept in the settings file"
+        );
+        assert!((w2.get_lan_columns().row_data(2).unwrap().width - (mac_w + 4.0)).abs() < 0.05);
+    }
+
+    #[test]
+    fn the_storage_page_shows_a_card_per_volume() {
+        let (w, c, _home) = window();
+        press(&w, "Storage");
+        assert_eq!(w.get_page(), crate::storage_page::PAGE);
+        assert!(c.borrow().shared.storage_wanted.load(Ordering::Relaxed));
+        assert_eq!(w.get_storage_status(), "Reading the volumes…");
+        crate::storage_page::update(&w, &crate::storage_page::tests::sample());
+        for label in ["Macintosh HD", "Backup"] {
+            assert!(shown(&w, label), "{label}");
+        }
+        assert_eq!(w.get_storage_status(), "2 volumes");
+        // The real volumes of this machine, as the sampler reads them.
+        crate::storage_page::update(&w, &manxmonitor_core::storage::volumes());
+        assert!(w.get_volumes().row_count() >= 1);
+    }
+
+    #[test]
     fn a_color_scheme_recolors_the_charts_and_is_remembered() {
         let (w, c, _home) = window();
         let colors = w.global::<MonitorColors>();
@@ -765,11 +1030,41 @@ mod tests {
     }
 
     #[test]
+    fn every_tenth_page_switch_shows_the_splash_until_licensed() {
+        let (w, c, _home) = window();
+        let switch = |n: usize| {
+            for i in 0..n {
+                press(&w, if i % 2 == 0 { "Storage" } else { "Summary" });
+                // Let the `changed page` handler run.
+                slint::platform::update_timers_and_animations();
+            }
+        };
+        switch(9);
+        assert!(!w.get_show_splash(), "not before the 10th switch");
+        press(&w, "Storage"); // the same page again isn't a switch
+        slint::platform::update_timers_and_animations();
+        assert!(!w.get_show_splash());
+        press(&w, "Summary");
+        slint::platform::update_timers_and_animations();
+        assert!(w.get_show_splash(), "the 10th switch");
+        w.invoke_splash_dismiss();
+        assert!(!w.get_show_splash());
+
+        let email = "user@example.com";
+        c.borrow_mut().settings.license_email = email.into();
+        c.borrow_mut().settings.license_key = license_mgr::expected_key(email);
+        switch(20);
+        assert!(!w.get_show_splash(), "never once licensed");
+    }
+
+    #[test]
     fn about_opens_and_closes_and_the_license_dialog_checks_the_key() {
         let (w, _c, _home) = window();
         w.invoke_open_about();
         assert!(w.get_show_about());
         assert!(shown(&w, &format!("Version {}", env!("CARGO_PKG_VERSION"))));
+        // Unlicensed: the splash's donation link.
+        assert!(shown(&w, "Donate at Glowing Cat Software"));
         press(&w, "OK");
         assert!(!w.get_show_about());
 
@@ -782,5 +1077,11 @@ mod tests {
         w.invoke_license_save();
         assert!(!w.get_show_license());
         assert!(w.get_about_licensed());
+        w.invoke_open_about();
+        assert!(!shown(&w, "Donate at Glowing Cat Software"));
+        assert!(shown(
+            &w,
+            "Thank you for donating to\nGlowing Cat Software!"
+        ));
     }
 }

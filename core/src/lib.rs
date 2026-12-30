@@ -10,6 +10,8 @@
 //! * `macos`: GPU use and system power through IOKit (macOS only).
 //! * [`info`]: the System Info page's sections, as trees of labelled values.
 //! * [`lanscan`]: the Network page's scan of the devices on a LAN.
+//! * [`procs`]: the Processes page's process tree, filter and Stop.
+//! * [`storage`]: the Storage page's volumes and their space.
 //! * [`format`]: sizes, rates, percentages and uptimes as short strings.
 
 pub mod accel;
@@ -23,7 +25,9 @@ pub mod lanscan;
 pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
+pub mod procs;
 pub mod sampler;
+pub mod storage;
 #[cfg(any(target_os = "windows", test))]
 pub mod windows;
 
