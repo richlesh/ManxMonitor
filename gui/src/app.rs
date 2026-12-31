@@ -23,7 +23,7 @@ slint::include_modules!();
 pub(crate) struct Shared {
     interval_ms: AtomicU64,
     top_n: AtomicUsize,
-    stop: AtomicBool,
+    pub(crate) stop: AtomicBool,
     /// List every process (while the Processes page is on show).
     pub(crate) procs_wanted: AtomicBool,
     /// List every volume (while the Storage page is on show).
@@ -75,6 +75,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     }
 
     let (window, ctrl) = build_window(Settings::load())?;
+    crate::tray::init(&window, &ctrl);
 
     // Windows/Linux use the Slint declarative menu bar; macOS uses the native
     // muda menu installed below.
@@ -99,13 +100,20 @@ pub fn run() -> Result<(), slint::PlatformError> {
 
     // Closing the window quits the app and stops the sampling thread.
     let shared = ctrl.borrow().shared.clone();
+    // With the tray icon up, closing only hides the window: the icon's menu
+    // brings it back or quits.
     window.window().on_close_requested(move || {
-        shared.stop.store(true, Ordering::Relaxed);
-        let _ = slint::quit_event_loop();
+        if !crate::tray::active() {
+            shared.stop.store(true, Ordering::Relaxed);
+            let _ = slint::quit_event_loop();
+        }
         slint::CloseRequestResponse::HideWindow
     });
 
-    window.run()
+    // Not `window.run()`: that ends when the window is hidden, and a hidden
+    // window with the tray icon must keep the app alive.
+    window.show()?;
+    slint::run_event_loop_until_quit()
 }
 
 /// Make the window, apply the saved settings and wire every callback. Used by
@@ -134,6 +142,7 @@ fn build_window(
     window.set_app_version(SharedString::from(env!("CARGO_PKG_VERSION")));
     // Apple calls its NPU the Neural Engine.
     if cfg!(target_os = "macos") {
+        window.set_settings_tray_label("Show icon in the menu bar".into());
         window.set_perf_npu_title("NEURAL ENGINE".into());
     }
     if let Some(icon) = load_app_icon() {
@@ -181,6 +190,7 @@ fn start_sampler(window: &MainWindow, shared: Arc<Shared>) {
     std::thread::spawn(move || {
         let mut sampler = Sampler::new(shared.top_n.load(Ordering::Relaxed));
         let mut monitor = Monitor::new();
+        let mut tray_feed = crate::tray_render::TrayFeed::default();
         // CPU use is measured between two readings, so wait a moment first.
         std::thread::sleep(Duration::from_millis(500));
         while !shared.stop.load(Ordering::Relaxed) {
@@ -190,11 +200,14 @@ fn start_sampler(window: &MainWindow, shared: Arc<Shared>) {
             let mut snap = sampler.sample();
             let all = snap.all_processes.take();
             let volumes = snap.volumes.take();
+            tray_feed.push(&snap);
+            let tray_data = tray_feed.data();
             let update = monitor.update(&snap, shared.interval_ms.load(Ordering::Relaxed));
             let sh = shared.clone();
             if weak
                 .upgrade_in_event_loop(move |w| {
                     apply_update(&w, update);
+                    crate::tray::update(&tray_data);
                     if let Some(all) = all {
                         crate::proc_page::update(&w, all);
                     }
@@ -513,6 +526,7 @@ fn open_settings_dialog(ctrl: &Rc<RefCell<Controller>>, w: &MainWindow) {
         let c = ctrl.borrow();
         w.set_settings_interval_index(license_mgr::interval_index(c.settings.refresh_ms) as i32);
         w.set_settings_top_index(license_mgr::top_index(c.settings.top_n) as i32);
+        w.set_settings_tray_on(c.settings.tray_enabled);
     }
     w.set_show_settings(true);
 }
@@ -530,12 +544,14 @@ fn settings_save(ctrl: &Rc<RefCell<Controller>>, w: &MainWindow) {
         c.settings.font_size = Settings::font_size_from_index(font_idx);
         c.settings.refresh_ms = interval;
         c.settings.top_n = top_n;
+        c.settings.tray_enabled = w.get_settings_tray_on();
         // The sampling thread picks these up on its next round.
         c.shared.interval_ms.store(interval, Ordering::Relaxed);
         c.shared.top_n.store(top_n, Ordering::Relaxed);
         c.settings.save()
     };
     apply_font_index(w, font_idx);
+    crate::tray::set_enabled(w.get_settings_tray_on());
     if let Err(e) = result {
         tracing::warn!("couldn't save the settings: {e}");
     }
@@ -1116,6 +1132,10 @@ mod tests {
         assert!(w.get_show_settings());
         assert!(shown(&w, "Update every"));
         assert!(shown(&w, "Processes shown"));
+        let label = w.get_settings_tray_label().to_string();
+        assert!(shown(&w, &label), "the tray checkbox");
+        assert!(!c.borrow().settings.tray_enabled, "off by default");
+        w.set_settings_tray_on(true);
         w.set_settings_theme_index(0);
         w.set_settings_font_index(3);
         w.set_settings_interval_index(2);
@@ -1127,6 +1147,8 @@ mod tests {
         assert_eq!(s.font_size, "Large");
         assert_eq!(s.refresh_ms, 5000);
         assert_eq!(s.top_n, 5);
+        assert!(s.tray_enabled);
+        assert_eq!(s.tray_mode, "cpu-graph");
         let shared = &c.borrow().shared;
         assert_eq!(shared.interval_ms.load(Ordering::Relaxed), 5000);
         assert_eq!(shared.top_n.load(Ordering::Relaxed), 5);

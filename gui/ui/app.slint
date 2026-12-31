@@ -1,7 +1,7 @@
 // ManxMonitor main window (Slint): the Summary page and the shared Glowing Cat
 // dialogs (About, Splash, License Key, Settings) from GlowingCatRustKit.
 
-import { Button, ComboBox, HorizontalBox, LineEdit, Palette } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, HorizontalBox, LineEdit, Palette } from "std-widgets.slint";
 import { Theme, Hyperlink, DialogScrim, ClipField } from "@glowingcat/theme.slint";
 import { AboutDialog, SplashDialog, LicenseDialog, SettingsDialog } from "@glowingcat/dialogs.slint";
 import { MonitorColors } from "colors.slint";
@@ -209,6 +209,8 @@ export component MainWindow inherits Window {
     // Index into the update intervals and the process counts (see app.rs).
     in-out property <int> settings-interval-index: 0;
     in-out property <int> settings-top-index: 2;
+    in-out property <bool> settings-tray-on: false;
+    in property <string> settings-tray-label: "Show icon in the system tray";
 
     // True where the Slint menu bar is used (Windows and Linux). On macOS the
     // native menu bar is built with muda from Rust (menu_macos.rs).
@@ -1134,6 +1136,10 @@ export component MainWindow inherits Window {
                 model: ["5", "10", "20"];
                 current-index <=> root.settings-top-index;
             }
+        }
+        CheckBox {
+            text: root.settings-tray-label;
+            checked <=> root.settings-tray-on;
         }
     }
 }
