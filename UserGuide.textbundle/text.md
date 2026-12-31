@@ -103,7 +103,7 @@ The CPU/GPU/NPU page has three sections, each a set of small charts of the last 
 
 ### CPU Cores
 
-One chart per logical CPU core, in a grid of up to eight columns. Each shows the core's use, 0 to 100%. On Apple Silicon, the efficiency cores and the performance cores usually show very different loads.
+One chart per logical CPU core, in rows of charts that are wider than tall (8 cores make 2 rows of 4; 18 make 3 rows of 6). Each shows the core's use, 0 to 100%. On Apple Silicon, the efficiency cores and the performance cores usually show very different loads.
 
 ### GPU Engines
 
@@ -117,7 +117,7 @@ One chart per logical CPU core, in a grid of up to eight columns. Each shows the
 
 The value at the top right of each chart is the current reading, and the label in the chart's corner is its scale: **100%** for busy time, or a number of watts. When the computer has several engines of one kind (two video encoders, or two GPUs) the chart draws a line for each, in shades of the same color, and the reading lists each value, such as **12% · 0%**.
 
-On macOS the video encoder and decoder show the share of time they were working. The media scaler and the Neural Engine show their power in watts, because macOS counts only their energy. A watt chart scales itself to the recent peak, rounded up to 1, 2 or 5 W.
+On macOS the video encoder and decoder show the share of time they were working. The media scaler and the Neural Engine show their power in watts, because macOS counts only their energy. A watt chart scales itself to the recent peak, rounded up to 1, 2 or 5 W. M1 chips have no counters for how busy the video engines are, so there the video encoder and decoder show their power in watts too.
 
 ### NPU
 
