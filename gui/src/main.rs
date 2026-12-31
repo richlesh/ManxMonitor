@@ -20,6 +20,7 @@ mod placement;
 mod proc_page;
 mod schemes;
 mod storage_page;
+mod tray_render;
 
 fn main() -> Result<(), slint::PlatformError> {
     tracing_subscriber::fmt()

@@ -33,6 +33,20 @@ i-slint-backend-winit = "=1.18.1"
 [target.'cfg(target_os = "macos")'.dependencies]
 muda = "=0.19.3"
 
+# The menu-bar / system-tray icon.
+# macOS and Windows: tray-icon 0.24 uses muda ^0.19, so it shares the one muda
+# the Slint backend and the macOS menu already use. A second muda would define
+# the same Objective-C classes twice (duplicate symbols at link time).
+# Default features are off: the default pulls in GTK, which Linux does not need.
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+tray-icon = { version = "0.24.2", default-features = false }
+# Linux: 0.24 only has the GTK (libappindicator) backend, which needs a GTK
+# main loop that Slint's winit loop does not run. 0.25 adds a pure D-Bus
+# StatusNotifierItem backend (`ksni`). Linux has no muda clash, so it takes
+# 0.25 under another name (see `use tray_icon_linux as tray_icon` in tray.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+tray-icon-linux = { package = "tray-icon", version = "0.25.1", default-features = false, features = ["ksni"] }
+
 # Compile the .slint UI files into Rust at build time (and the license-salt
 # file and Windows resources; see build.rs).
 [build-dependencies]

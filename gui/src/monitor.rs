@@ -64,7 +64,7 @@ impl Graph {
 const MIN_WATTS_SCALE: f32 = 1.0;
 
 /// The smallest 1, 2 or 5 times a power of ten that is at least `v`.
-fn nice_ceiling(v: f32) -> f32 {
+pub(crate) fn nice_ceiling(v: f32) -> f32 {
     let v = if v.is_finite() && v > 0.0 { v } else { 1.0 };
     let base = 10f32.powf(v.log10().floor());
     [1.0, 2.0, 5.0, 10.0]
