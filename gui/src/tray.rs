@@ -20,10 +20,10 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use slint::ComponentHandle;
-#[cfg(target_os = "linux")]
-use tray_icon_linux as tray_icon;
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+#[cfg(target_os = "linux")]
+use tray_icon_linux as tray_icon;
 
 use crate::app::{Controller, MainWindow};
 use crate::tray_render::{render, Style, TrayData, TrayMode};
@@ -63,7 +63,8 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
 }
 
-/// Remember the window and settings, and route the tray menu's clicks.
+/// Remember the window and settings, and route the menus' clicks: the tray
+/// menu's here, and (on macOS) the app menu's on to `menu_macos`.
 pub fn init(window: &MainWindow, ctrl: &Rc<RefCell<Controller>>) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -143,7 +144,9 @@ pub fn update(data: &TrayData) {
                     item.set_checked(*m == mode);
                 }
                 live.toggle.set_text(toggle_text(visible));
-                let _ = live.icon.set_tooltip(Some(format!("ManxMonitor: {}", mode.label())));
+                let _ = live
+                    .icon
+                    .set_tooltip(Some(format!("ManxMonitor: {}", mode.label())));
             }
             None if !failed => match create(image, &modes, mode, visible) {
                 Ok(live) => s.live = Some(live),
@@ -173,7 +176,13 @@ fn build_menu(
     let menu = Menu::new();
     let mut items = Vec::new();
     for &m in modes {
-        let item = CheckMenuItem::with_id(format!("{ID_MODE}{}", m.id()), m.label(), true, m == current, None);
+        let item = CheckMenuItem::with_id(
+            format!("{ID_MODE}{}", m.id()),
+            m.label(),
+            true,
+            m == current,
+            None,
+        );
         let _ = menu.append(&item);
         items.push((m, item));
     }
@@ -204,7 +213,7 @@ fn create(
     })
 }
 
-fn on_menu(id: &MenuId) {
+pub(crate) fn on_menu(id: &MenuId) {
     let id = id.as_ref();
     if let Some(mode) = id.strip_prefix(ID_MODE).and_then(TrayMode::from_id) {
         let ctrl = STATE.with(|s| s.borrow().ctrl.clone());
@@ -239,6 +248,17 @@ fn on_menu(id: &MenuId) {
             ctrl.borrow().shared.stop.store(true, Ordering::Relaxed);
         }
         let _ = slint::quit_event_loop();
+    } else {
+        // muda keeps only the first event handler set, and this module sets
+        // it, so the app menu's clicks (About, Settings…, Help) arrive here
+        // too: hand them on.
+        #[cfg(target_os = "macos")]
+        {
+            let window = STATE.with(|s| s.borrow().window.as_ref().and_then(|w| w.upgrade()));
+            if let Some(w) = window {
+                crate::menu_macos::dispatch(&w, &MenuId::new(id));
+            }
+        }
     }
 }
 
@@ -287,7 +307,11 @@ fn system_is_dark() -> bool {
         ])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim_end().ends_with("0x0"))
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim_end()
+                .ends_with("0x0")
+        })
         .unwrap_or(true)
 }
 

@@ -550,13 +550,17 @@ mod tests {
 
     #[test]
     fn many_cores_are_averaged_into_the_columns_that_fit() {
-        let s = Style {
-            width: 16,
-            ..DARK
-        };
+        let s = Style { width: 16, ..DARK };
         let mut cores = vec![100.0; 32];
         cores.extend(vec![0.0; 32]);
-        let icon = render(TrayMode::CoreLeds, &TrayData { cores, ..Default::default() }, &s);
+        let icon = render(
+            TrayMode::CoreLeds,
+            &TrayData {
+                cores,
+                ..Default::default()
+            },
+            &s,
+        );
         // 8 columns of 2 px: the left half full, the right half empty.
         assert_eq!(px(&icon, 0, 30)[3], 255);
         assert_eq!(px(&icon, 15, 30)[3], 70);

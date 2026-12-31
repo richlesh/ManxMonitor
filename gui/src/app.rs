@@ -96,7 +96,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     start_sampler(&window, ctrl.borrow().shared.clone());
 
     #[cfg(target_os = "macos")]
-    let _macos_menu = crate::menu_macos::install(&window);
+    let _macos_menu = crate::menu_macos::install();
 
     // Closing the window quits the app and stops the sampling thread.
     let shared = ctrl.borrow().shared.clone();
@@ -1210,6 +1210,22 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(20), "no report");
             std::thread::sleep(Duration::from_millis(100));
         }
+    }
+
+    /// The macOS app menu's clicks reach the window through the tray's
+    /// event handler (muda keeps only the first one set).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_app_menu_items_open_their_dialogs() {
+        let (w, c, _home) = window();
+        crate::tray::init(&w, &c);
+        crate::tray::on_menu(&muda::MenuId::new("kit.settings"));
+        assert!(w.get_show_settings(), "Settings…");
+        w.set_show_settings(false);
+        crate::tray::on_menu(&muda::MenuId::new("kit.about"));
+        assert!(w.get_show_about(), "About");
+        // The tray's own ids still go to the tray.
+        crate::tray::on_menu(&muda::MenuId::new("nothing.known"));
     }
 
     #[test]

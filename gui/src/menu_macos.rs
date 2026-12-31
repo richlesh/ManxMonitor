@@ -10,8 +10,7 @@
 //! process-global `MenuEvent` channel is ours.
 
 use glowingcat_rust_kit::menu_macos::{self, Quit, StandardItem};
-use muda::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
-use slint::ComponentHandle;
+use muda::{Menu, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 
 use crate::app::MainWindow;
 
@@ -20,7 +19,7 @@ use crate::app::MainWindow;
 ///
 /// The returned [`Menu`] must be kept alive for the lifetime of the app, so the
 /// caller should hold on to it (dropping it would tear the menu down).
-pub fn install(window: &MainWindow) -> Menu {
+pub fn install() -> Menu {
     // The App menu, Edit and Help, with Send Diagnostic Report… in Help.
     let parts = menu_macos::standard_parts("ManxMonitor", Quit::System, true);
     let menu = parts.menu;
@@ -43,21 +42,7 @@ pub fn install(window: &MainWindow) -> Menu {
 
     // Install into the shared NSApp. Must run on the main thread (we are).
     menu.init_for_nsapp();
-    install_event_handler(window);
     menu
-}
-
-/// Receive muda menu events and dispatch them to the window on the UI thread.
-fn install_event_handler(window: &MainWindow) {
-    let weak = window.as_weak();
-    MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
-        let weak = weak.clone();
-        let _ = slint::invoke_from_event_loop(move || {
-            if let Some(window) = weak.upgrade() {
-                dispatch(&window, &event.id);
-            }
-        });
-    }));
 }
 
 /// Help > Send Diagnostic Report….
@@ -65,7 +50,7 @@ const ID_DIAGNOSTICS: &str = "manxmonitor.send-diagnostics";
 
 /// Route a menu id to the matching window callback. The system Quit and the
 /// predefined items are handled by macOS itself.
-fn dispatch(window: &MainWindow, id: &MenuId) {
+pub fn dispatch(window: &MainWindow, id: &MenuId) {
     if id.as_ref() == ID_DIAGNOSTICS {
         window.invoke_send_diagnostics();
         return;

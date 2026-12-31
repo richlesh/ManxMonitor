@@ -96,6 +96,10 @@ event loop.
   KStatusNotifierItem Support* extension is installed. Without a host the
   window still hides on close and cannot be brought back from the tray, so
   leave the setting off there. The icon assumes a dark panel.
+- One menu event handler: `muda` keeps only the first handler set, so
+  `gui/src/tray.rs` owns it and, on macOS, passes the app menu's clicks
+  (About, Settings…, Help) on to `menu_macos.rs`. Without that the app menu
+  does nothing.
 - Why two `tray-icon` versions: 0.24 on macOS and Windows shares the single
   `muda` the Slint backend uses (a second copy fails to link on macOS);
   Linux takes 0.25, which adds the D-Bus backend that does not need GTK.
