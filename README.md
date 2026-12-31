@@ -10,7 +10,7 @@ which provides the shared chrome and dialogs (About, startup Splash / donation
 reminder, License Key and Settings) and the licensing, theming and packaging
 machinery. The sampling and parsing live in a UI-free `core` crate.
 
-Version: 1.1.0
+Version: 1.3.0
 
 Platforms: Linux (x64, arm64), Windows (x64, arm64) and macOS (arm64).
 
@@ -63,7 +63,37 @@ Platforms: Linux (x64, arm64), Windows (x64, arm64) and macOS (arm64).
   button. Light and Dark themes, a selectable font size, and an update
   interval of 1, 2 or 5 seconds.
 
+- **Menu-bar / system-tray icon** (off by default; turn it on in Settings):
+  a small icon redrawn at every update that shows one of the CPU history
+  graph, the CPU LED bar, one LED bar per CPU core, the memory, temperature,
+  power or GPU history graph, or the GPU LED bar. Click it for a menu to pick
+  what it shows, show or hide the main window, or quit. Metrics the machine
+  doesn't report are left out of the menu. With the icon on, closing the
+  window hides it and the app keeps running.
+
 See the [User Guide](UserGuide.textbundle/text.md).
+
+### The tray icon: how it works and where it is limited
+
+The icon is drawn by `gui/src/tray_render.rs` (a pure function from recent
+samples to an RGBA buffer, unit-tested) and shown by `gui/src/tray.rs` with
+the [`tray-icon`](https://crates.io/crates/tray-icon) crate, on Slint's own
+event loop.
+
+- **macOS**: the menu bar, drawn at 2x for Retina. Dark or light is read from
+  the system appearance every few seconds. A menu bar tinted by a wallpaper
+  can differ from the system setting.
+- **Windows**: the notification area (it may sit under the `^` overflow
+  until dragged out). Dark or light follows the taskbar theme.
+- **Linux**: a StatusNotifierItem over D-Bus (`ksni`), which needs a desktop
+  that shows such icons: KDE Plasma, XFCE, Cinnamon, MATE and similar work.
+  Stock GNOME (X11 or Wayland) shows nothing unless the *AppIndicator and
+  KStatusNotifierItem Support* extension is installed. Without a host the
+  window still hides on close and cannot be brought back from the tray, so
+  leave the setting off there. The icon assumes a dark panel.
+- Why two `tray-icon` versions: 0.24 on macOS and Windows shares the single
+  `muda` the Slint backend uses (a second copy fails to link on macOS);
+  Linux takes 0.25, which adds the D-Bus backend that does not need GTK.
 
 ### Where the numbers come from
 

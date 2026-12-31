@@ -6,7 +6,7 @@
 
 # ManxMonitor User Guide
 
-**Version 1.1.0**
+**Version 1.3.0**
 
 ManxMonitor is a system monitor for Linux, macOS, and Windows. It shows what your computer is doing right now: CPU, GPU, power, temperature, memory, network and disk use, and the busiest processes, as LED meters and line charts. The CPU/GPU/NPU page graphs every CPU core, GPU engine and neural processing unit (NPU). The Processes page lists every process as a tree you can sort, filter and stop processes from. System Info lists the hardware, network and software of the machine in a tree you can open and close, and the Network page scans your local network and lists every device on it.
 
@@ -25,6 +25,7 @@ ManxMonitor is a system monitor for Linux, macOS, and Windows. It shows what you
 - [Storage](#storage)
 - [System Info](#system-info)
 - [Colors and Settings](#colors-and-settings)
+- [Menu-Bar and System-Tray Icon](#menu-bar-and-system-tray-icon)
 - [Menus](#menus)
 - [File Locations](#file-locations)
 - [Platform Support](#platform-support)
@@ -305,8 +306,23 @@ Open **Settings…** from the **ManxMonitor** menu, or click the **Settings** bu
 | **Font Size** | System, Small, Medium or Large |
 | **Update every** | 1, 2 or 5 seconds |
 | **Processes shown** | 5, 10 or 20 in the Summary's process list |
+| **Show icon in the menu bar** (system tray on Windows and Linux) | Off by default. See below. |
 
 **Save** keeps the changes; **Cancel** goes back to how things were.
+
+---
+
+## Menu-Bar and System-Tray Icon
+
+Turn on **Show icon in the menu bar** in **Settings** (**Show icon in the system tray** on Windows and Linux) and a small live icon appears. Click it (right-click on Windows and Linux) for a menu:
+
+- **What the icon shows**: CPU History Graph, CPU LED Bar, Individual CPU LED Bars, Memory History Graph, Temperature History Graph, Power History Graph, GPU History Graph or GPU LED Bar. Your choice is remembered. Choices this computer can't measure (for example Power or GPU on some PCs) are not listed.
+- **Hide Main Window / Show Main Window**
+- **Quit ManxMonitor**
+
+With the icon on, closing the window only hides it; the icon keeps updating. Use the icon's menu to bring the window back or to quit. The icon is redrawn at every update and matches a light or dark menu bar.
+
+On Linux the icon needs a desktop that supports tray icons (KDE, XFCE, Cinnamon, MATE). On GNOME, install the *AppIndicator and KStatusNotifierItem Support* extension first, or the icon won't appear.
 
 ---
 
