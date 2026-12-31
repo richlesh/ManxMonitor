@@ -302,7 +302,7 @@ fn graph(cv: &mut Canvas, style: &Style, mode: TrayMode, values: &[f32], max: f3
     let (w, h) = (cv.w, cv.h);
     let base_y = h - 1;
     cv.rect(0, w, base_y, h, style.fg(DIM_ALPHA));
-    if values.is_empty() || !(max > 0.0) {
+    if values.is_empty() || max.is_nan() || max <= 0.0 {
         return;
     }
     let [r, g, b] = accent(mode, style.dark_bar);
