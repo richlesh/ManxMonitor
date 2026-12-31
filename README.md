@@ -10,7 +10,7 @@ which provides the shared chrome and dialogs (About, startup Splash / donation
 reminder, License Key and Settings) and the licensing, theming and packaging
 machinery. The sampling and parsing live in a UI-free `core` crate.
 
-Version: 1.1.0
+Version: 1.3.0
 
 Platforms: Linux (x64, arm64), Windows (x64, arm64) and macOS (arm64).
 
@@ -22,7 +22,8 @@ Platforms: Linux (x64, arm64), Windows (x64, arm64) and macOS (arm64).
   GPU use comes from IOKit on macOS and from the 3D engine elsewhere. Power is
   the whole system's draw in watts (macOS: battery telemetry, else the SMC).
   A meter reads "n/a" when the OS can't measure it.
-- **CPU/GPU/NPU**: one graph per CPU core; then the GPU's Renderer, Tiler,
+- **CPU/GPU/NPU**: one graph per CPU core, in rows of graphs that are wider
+  than tall (8 cores: 2 rows of 4); then the GPU's Renderer, Tiler,
   Video Encoder, Video Decoder and Media Scaler; then one graph per NPU. Each
   graph shows its unit (busy % or watts), and engines the OS reports
   separately (two encoders, two GPUs) get a line each.
@@ -56,22 +57,56 @@ Platforms: Linux (x64, arm64), Windows (x64, arm64) and macOS (arm64).
   report (a checklist of the meters and graphs that read n/a, the OS,
   hardware, drivers and what each reading source answered; no serial
   numbers, addresses or names) and opens a new email to support with it
-  attached (macOS sharing service, Windows Simple MAPI, Linux `xdg-email`).
+  attached (macOS sharing service, Windows Simple MAPI, Linux Thunderbird's
+  own compose or `xdg-email`). It is only ever a draft: you send it.
+- **Window**: the size and position are saved and restored on the next
+  start. A saved place that is no longer on a screen (an unplugged monitor)
+  opens centered on the main screen, shrunk to fit if need be.
 - **Color schemes**: Neon, Ocean, Amber, Sunset and Mono, and Mono in one
   color each (Red, Orange, Yellow, Lime, Green, Teal, Cyan, Blue, Purple,
   Magenta and Pink), from the **Colors**
   button. Light and Dark themes, a selectable font size, and an update
   interval of 1, 2 or 5 seconds.
 
+- **Menu-bar / system-tray icon** (off by default; turn it on in Settings):
+  a small icon redrawn at every update that shows one of the CPU history
+  graph, the CPU LED bar, one LED bar per CPU core, the memory, temperature,
+  power or GPU history graph, or the GPU LED bar. Click it for a menu to pick
+  what it shows, show or hide the main window, or quit. Metrics the machine
+  doesn't report are left out of the menu. With the icon on, closing the
+  window hides it and the app keeps running.
+
 See the [User Guide](UserGuide.textbundle/text.md).
+
+### The tray icon: how it works and where it is limited
+
+The icon is drawn by `gui/src/tray_render.rs` (a pure function from recent
+samples to an RGBA buffer, unit-tested) and shown by `gui/src/tray.rs` with
+the [`tray-icon`](https://crates.io/crates/tray-icon) crate, on Slint's own
+event loop.
+
+- **macOS**: the menu bar, drawn at 2x for Retina. Dark or light is read from
+  the system appearance every few seconds. A menu bar tinted by a wallpaper
+  can differ from the system setting.
+- **Windows**: the notification area (it may sit under the `^` overflow
+  until dragged out). Dark or light follows the taskbar theme.
+- **Linux**: a StatusNotifierItem over D-Bus (`ksni`), which needs a desktop
+  that shows such icons: KDE Plasma, XFCE, Cinnamon, MATE and similar work.
+  Stock GNOME (X11 or Wayland) shows nothing unless the *AppIndicator and
+  KStatusNotifierItem Support* extension is installed. Without a host the
+  window still hides on close and cannot be brought back from the tray, so
+  leave the setting off there. The icon assumes a dark panel.
+- Why two `tray-icon` versions: 0.24 on macOS and Windows shares the single
+  `muda` the Slint backend uses (a second copy fails to link on macOS);
+  Linux takes 0.25, which adds the D-Bus backend that does not need GTK.
 
 ### Where the numbers come from
 
 | | macOS | Linux | Windows |
 |---|---|---|---|
 | CPU, memory, disk, network, processes, temperature | `sysinfo` | `sysinfo` | `sysinfo`; temperature from PDH `Thermal Zone Information` |
-| GPU engines | IOKit `PerformanceStatistics`; IOReport `SOC Floor` (video engines) | DRM fdinfo (i915, xe, amdgpu, panthor, panfrost, msm, v3d), amdgpu `gpu_busy_percent`, NVML | PDH `GPU Engine` counters |
-| NPU | IOReport energy `ANE*` (watts) | `/sys/class/accel` | DXCore NPU adapters, PDH counters |
+| GPU engines | IOKit `PerformanceStatistics`; IOReport `SOC Floor` (video engines; `Energy Model` power where there is none, as on M1) | DRM fdinfo (i915, xe, amdgpu, panthor, panfrost, msm, v3d), amdgpu `gpu_busy_percent`, NVML | PDH `GPU Engine` counters |
+| NPU | IOReport energy `ANE*` (watts; unnumbered or per-die names on M1) | `/sys/class/accel` | DXCore NPU adapters, PDH counters |
 | Power | Battery `PowerTelemetryData`, else SMC `PSTR` | Battery `power_now` while discharging, else a hwmon `system_power` meter | Battery discharge rate (`CallNtPowerInformation`), else PDH `Power Meter` |
 | System Info | `system_profiler -json` | `/sys`, `/proc`, `lscpu`, `lsblk`, `lspci`, `ip` | CIM classes through PowerShell |
 | Processes | `sysinfo`; `proc_pidinfo` (parent, status, threads); `lsappinfo` (apps) | `sysinfo`; `/proc` (threads, apps by display) | `sysinfo`; Toolhelp (threads), visible windows (apps) |
@@ -188,7 +223,8 @@ Network tables, and the window's size and position) persist to
   `gui/Cargo.toml`.
 
 The GitHub `Release` workflow (GlowingCatRustKit's shared release workflow)
-builds, signs and publishes all of the above. Run it from the Actions tab with
+builds, signs and publishes all of the above. Every package has the version
+in its file name (`ManxMonitor-1.3.0-arm64-Setup.exe`, ...). Run it from the Actions tab with
 a version such as `1.1.0`, or push a tag such as `1.1.0`. Tick "Dry run" to
 build and package without committing, tagging or publishing.
 

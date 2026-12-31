@@ -91,6 +91,16 @@ pub struct Prefs {
     /// Where the window was and how big, restored on the next start.
     #[serde(default)]
     pub window: Option<crate::placement::Placement>,
+    /// Show the menu-bar / system-tray icon.
+    #[serde(default)]
+    pub tray_enabled: bool,
+    /// What the tray icon shows: a `TrayMode` id.
+    #[serde(default = "default_tray_mode")]
+    pub tray_mode: String,
+}
+
+fn default_tray_mode() -> String {
+    crate::tray_render::TrayMode::CpuGraph.id().to_string()
 }
 
 /// The narrowest and widest a resized column can be, in rem.
@@ -161,6 +171,9 @@ impl kit::AppSettings for Prefs {
         if procs::Column::from_id(&self.proc_sort).is_none() {
             self.proc_sort = default_proc_sort();
         }
+        if crate::tray_render::TrayMode::from_id(&self.tray_mode).is_none() {
+            self.tray_mode = default_tray_mode();
+        }
         clean_widths(&mut self.lan_widths, |id| Column::from_id(id).is_some());
         clean_widths(&mut self.proc_widths, |id| {
             procs::Column::from_id(id).is_some()
@@ -185,6 +198,16 @@ pub fn top_index(n: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unknown_tray_mode_goes_back_to_the_cpu_graph() {
+        let mut s = Settings::from_json(r#"{"tray_enabled": true, "tray_mode": "gpu-led"}"#);
+        assert!(s.tray_enabled);
+        assert_eq!(s.tray_mode, "gpu-led");
+        s.tray_mode = "bogus".into();
+        kit::AppSettings::sanitize(&mut *s);
+        assert_eq!(s.tray_mode, "cpu-graph");
+    }
 
     #[test]
     fn the_splash_shows_on_every_start_until_licensed() {
