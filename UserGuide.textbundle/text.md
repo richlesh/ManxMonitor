@@ -109,13 +109,16 @@ One chart per logical CPU core, in rows of charts that are wider than tall (8 co
 
 | Chart | What it is |
 |-------|-----------|
-| **Renderer** | The GPU's 3D and compute work |
+| **GPU Total** | macOS only. How busy the whole GPU is, the same reading as the GPU meter on the Summary page. It includes compute work (machine learning, GPU-accelerated effects and the like) that none of the engine charts below show. |
+| **Renderer** | The GPU's 3D shading work |
 | **Tiler** | Apple GPUs' geometry stage. Other GPUs have no tiler, so it reads **n/a** on Linux and Windows. |
 | **Video Encoder** | The hardware video encoder (for example while exporting or video calling) |
 | **Video Decoder** | The hardware video decoder (while playing video) |
 | **Media Scaler** | The hardware that scales and converts video frames |
 
 The value at the top right of each chart is the current reading, and the label in the chart's corner is its scale: **100%** for busy time, or a number of watts. When the computer has several engines of one kind (two video encoders, or two GPUs) the chart draws a line for each, in shades of the same color, and the reading lists each value, such as **12% · 0%**.
+
+If the GPU meter is high but every engine chart is low, the GPU is busy with compute work: **GPU Total** shows it, and the engines don't. Other systems report only the engines, so there the GPU meter is the Renderer reading and there is no GPU Total chart.
 
 On macOS the video encoder and decoder show the share of time they were working. The media scaler and the Neural Engine show their power in watts, because macOS counts only their energy. A watt chart scales itself to the recent peak, rounded up to 1, 2 or 5 W. M1 chips have no counters for how busy the video engines are, so there the video encoder and decoder show their power in watts too.
 

@@ -368,12 +368,25 @@ impl Monitor {
             })
             .collect();
         self.cores.push(&cores);
-        self.gpu.push(&snap.gpu_engines);
+        // The whole GPU first, where the OS reports it (macOS), so a GPU busy
+        // with compute work (which no engine shows) is still accounted for.
+        let mut gpu: Vec<Reading> = snap
+            .gpu_total
+            .map(|v| Reading {
+                name: "GPU Total".into(),
+                unit: Unit::Percent,
+                value: Some(v),
+                lines: Vec::new(),
+            })
+            .into_iter()
+            .collect();
+        gpu.extend(snap.gpu_engines.iter().cloned());
+        self.gpu.push(&gpu);
         self.npu.push(&snap.npus);
         let perf = Perf {
             // Small core charts are all 0–100%; no label needed.
             cores: self.cores.graphs(&cores, ""),
-            gpu: self.gpu.graphs(&snap.gpu_engines, "100%"),
+            gpu: self.gpu.graphs(&gpu, "100%"),
             gpu_note: snap.gpu_note.clone().unwrap_or_default().into(),
             npu: self.npu.graphs(&snap.npus, "100%"),
         };
@@ -445,7 +458,38 @@ mod tests {
             all_processes: None,
             volumes: None,
             gpu_note: None,
+            gpu_total: None,
         }
+    }
+
+    #[test]
+    fn the_whole_gpu_leads_the_engines_where_the_os_reports_it() {
+        let mut snap = snapshot();
+        // Without a whole-GPU reading the five engines are the whole row.
+        let u = Monitor::new().update(&snap, 1000);
+        let titles: Vec<String> = u.perf.gpu.iter().map(|g| g.title.to_string()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Renderer",
+                "Tiler",
+                "Video Encoder",
+                "Video Decoder",
+                "Media Scaler"
+            ]
+        );
+        // A busy GPU with quiet engines (compute work): the total shows it.
+        snap.gpu_total = Some(82.0);
+        let mut m = Monitor::new();
+        let u = m.update(&snap, 1000);
+        assert_eq!(u.perf.gpu.len(), 6);
+        assert_eq!(u.perf.gpu[0].title, "GPU Total");
+        assert_eq!(u.perf.gpu[0].value, "82%");
+        assert!(u.perf.gpu[0].available);
+        assert_eq!(u.perf.gpu[1].title, "Renderer");
+        // Each graph keeps its own history as the row changes size.
+        snap.gpu_total = None;
+        assert_eq!(m.update(&snap, 1000).perf.gpu.len(), 5);
     }
 
     #[test]

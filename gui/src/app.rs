@@ -655,6 +655,7 @@ mod tests {
             all_processes: None,
             volumes: None,
             gpu_note: None,
+            gpu_total: None,
         }
     }
 
@@ -778,6 +779,18 @@ mod tests {
         snap.gpu_note = None;
         apply_update(&w, Monitor::new().update(&snap, 1000));
         assert!(!shown(&w, note));
+    }
+
+    #[test]
+    fn a_whole_gpu_graph_is_shown_when_the_os_reports_one() {
+        let (w, _c, _home) = window();
+        let mut snap = snapshot();
+        press(&w, "CPU/GPU/NPU");
+        apply_update(&w, Monitor::new().update(&snap, 1000));
+        assert!(!shown(&w, "GPU Total"));
+        snap.gpu_total = Some(82.0);
+        apply_update(&w, Monitor::new().update(&snap, 1000));
+        assert!(shown(&w, "GPU Total") && shown(&w, "82%"));
     }
 
     #[test]

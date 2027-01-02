@@ -37,6 +37,10 @@ pub struct Snapshot {
     pub power_watts: Option<f32>,
     /// Each logical CPU's use, 0 to 100.
     pub cpu_cores: Vec<f32>,
+    /// Whole-GPU use, 0 to 100, where the OS reports it apart from the
+    /// engines (macOS: it includes compute work no engine shows). `None`
+    /// elsewhere, where the GPU meter is the Renderer engine.
+    pub gpu_total: Option<f32>,
     /// The GPU engines, in [`crate::accel::GPU_ENGINES`] order.
     pub gpu_engines: Vec<Reading>,
     /// Why the GPU graphs read "n/a" and how to fix it, when that is known
@@ -265,6 +269,7 @@ impl Sampler {
                 .iter()
                 .map(|c| c.cpu_usage().clamp(0.0, 100.0))
                 .collect(),
+            gpu_total: engines.device,
             gpu_engines: engines.readings(crate::accel::UNITS),
             npus,
             net_rx_per_sec: per_sec(rx),

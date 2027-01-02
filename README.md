@@ -23,8 +23,8 @@ Platforms: Linux (x64, arm64), Windows (x64, arm64) and macOS (arm64).
   the whole system's draw in watts (macOS: battery telemetry, else the SMC).
   A meter reads "n/a" when the OS can't measure it.
 - **CPU/GPU/NPU**: one graph per CPU core, in rows of graphs that are wider
-  than tall (8 cores: 2 rows of 4); then the GPU's Renderer, Tiler,
-  Video Encoder, Video Decoder and Media Scaler; then one graph per NPU. Each
+  than tall (8 cores: 2 rows of 4); then the GPU's Total (macOS: it includes compute work no engine shows),
+  Renderer, Tiler, Video Encoder, Video Decoder and Media Scaler; then one graph per NPU. Each
   graph shows its unit (busy % or watts), and engines the OS reports
   separately (two encoders, two GPUs) get a line each.
 - **Processes**: every process as a tree, applications first (with their
